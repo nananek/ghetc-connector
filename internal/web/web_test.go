@@ -346,6 +346,40 @@ func TestApprovalConsoleDecisions(t *testing.T) {
 	}
 }
 
+func TestLoginRateLimitAndWindowReset(t *testing.T) {
+	e := newTestEnv(t)
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	e.svc.now = func() time.Time { return now }
+
+	attempt := func(password string) *httptest.ResponseRecorder {
+		rec := e.request(http.MethodGet, "/login", nil)
+		csrf := extractCSRF(t, rec.Body.String())
+		return e.request(http.MethodPost, "/login", url.Values{
+			"username": {"admin"}, "password": {password}, "csrf_token": {csrf},
+		})
+	}
+	for i := 0; i < loginMaxFailures; i++ {
+		rec := attempt("wrong")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	rec := attempt("wrong")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("blocked attempt = %d retry-after=%q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	rec = attempt("secret-pass")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("correct password during block = %d, want 429", rec.Code)
+	}
+
+	now = now.Add(loginFailureWindow + time.Second)
+	rec = attempt("secret-pass")
+	if rec.Code != http.StatusSeeOther || e.cookies[sessionCookieName] == "" {
+		t.Fatalf("login after window = %d cookies=%v", rec.Code, e.cookies)
+	}
+}
+
 func TestLogoutInvalidatesSession(t *testing.T) {
 	e := newTestEnv(t)
 	e.login()

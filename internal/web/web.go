@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,12 +24,14 @@ import (
 )
 
 const (
-	sessionCookieName = "ghetc_session"
-	loginCSRFCookie   = "ghetc_login_csrf"
-	sessionTTL        = 12 * time.Hour
-	loginCSRFTTL      = 10 * time.Minute
-	maxFormBytes      = 64 << 10
-	maxQuestionRunes  = approval.MaxQuestionRunes
+	sessionCookieName  = "ghetc_session"
+	loginCSRFCookie    = "ghetc_login_csrf"
+	sessionTTL         = 12 * time.Hour
+	loginCSRFTTL       = 10 * time.Minute
+	maxFormBytes       = 64 << 10
+	maxQuestionRunes   = approval.MaxQuestionRunes
+	loginMaxFailures   = 5
+	loginFailureWindow = 5 * time.Minute
 )
 
 // ApprovalAdmin is the subset of the approval queue used by the Web console.
@@ -58,6 +62,14 @@ type Service struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	now      func() time.Time
+
+	loginMu       sync.Mutex
+	loginFailures map[string]*loginFailure
+}
+
+type loginFailure struct {
+	count       int
+	windowStart time.Time
 }
 
 func New(username, passwordHash string, tokens *mcptoken.Store, approvals ApprovalAdmin, auditLog *audit.Logger, logger *slog.Logger) (*Service, error) {
@@ -81,14 +93,15 @@ func New(username, passwordHash string, tokens *mcptoken.Store, approvals Approv
 		logger = slog.New(slog.NewTextHandler(discardWriter{}, nil))
 	}
 	return &Service{
-		username:     username,
-		passwordHash: []byte(passwordHash),
-		tokens:       tokens,
-		approvals:    approvals,
-		audit:        auditLog,
-		logger:       logger,
-		sessions:     make(map[string]*session),
-		now:          time.Now,
+		username:      username,
+		passwordHash:  []byte(passwordHash),
+		tokens:        tokens,
+		approvals:     approvals,
+		audit:         auditLog,
+		logger:        logger,
+		sessions:      make(map[string]*session),
+		loginFailures: make(map[string]*loginFailure),
+		now:           time.Now,
 	}, nil
 }
 
@@ -246,16 +259,28 @@ func (s *Service) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.handleLoginPage(w, r, http.StatusBadRequest, username, "フォームの有効期限が切れました。もう一度入力してください。")
 		return
 	}
+	if blocked, retryAfter := s.loginBlocked(r); blocked {
+		secs := int((retryAfter + time.Second - 1) / time.Second)
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		s.handleLoginPage(w, r, http.StatusTooManyRequests, "", "ログイン試行が多すぎます。しばらく待ってから再度お試しください。")
+		return
+	}
 	if len(username) > 100 || len(password) > 1024 {
+		s.recordLoginFailure(r)
 		s.handleLoginPage(w, r, http.StatusUnauthorized, username, "ユーザー名またはパスワードが正しくありません。")
 		return
 	}
 	userOK := subtle.ConstantTimeCompare([]byte(username), []byte(s.username)) == 1
 	passOK := bcrypt.CompareHashAndPassword(s.passwordHash, []byte(password)) == nil
 	if !userOK || !passOK {
+		s.recordLoginFailure(r)
 		s.handleLoginPage(w, r, http.StatusUnauthorized, username, "ユーザー名またはパスワードが正しくありません。")
 		return
 	}
+	s.clearLoginFailures(r)
 	sessionID, err := randomToken()
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -285,6 +310,53 @@ func (s *Service) verifyLoginCSRF(r *http.Request, submitted string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(submitted)) == 1
+}
+
+func (s *Service) loginBlocked(r *http.Request) (bool, time.Duration) {
+	key := clientKey(r)
+	now := s.now()
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	rec := s.loginFailures[key]
+	if rec == nil {
+		return false, 0
+	}
+	until := rec.windowStart.Add(loginFailureWindow)
+	if !now.Before(until) {
+		delete(s.loginFailures, key)
+		return false, 0
+	}
+	if rec.count >= loginMaxFailures {
+		return true, until.Sub(now)
+	}
+	return false, 0
+}
+
+func (s *Service) recordLoginFailure(r *http.Request) {
+	key := clientKey(r)
+	now := s.now()
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	rec := s.loginFailures[key]
+	if rec == nil || !now.Before(rec.windowStart.Add(loginFailureWindow)) {
+		s.loginFailures[key] = &loginFailure{count: 1, windowStart: now}
+		return
+	}
+	rec.count++
+}
+
+func (s *Service) clearLoginFailures(r *http.Request) {
+	s.loginMu.Lock()
+	delete(s.loginFailures, clientKey(r))
+	s.loginMu.Unlock()
+}
+
+func clientKey(r *http.Request) string {
+	addr := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
+		return host
+	}
+	return addr
 }
 
 func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {

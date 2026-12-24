@@ -145,7 +145,7 @@ MCP エンドポイント: https://<TS_HOSTNAME>.<tailnet>.ts.net/mcp
 
 ブラウザでトップページを開くと `/login` に移動します。`config.yml` の `web.username` と、`web.password_hash` の元にしたパスワードでログインします。
 
-セッション Cookie は `HttpOnly`・`Secure`・`SameSite=Lax` で、フォームの CSRF トークンも検証します。HTTPS の Tailscale エンドポイント経由で利用してください。
+セッション Cookie は `HttpOnly`・`Secure`・`SameSite=Lax` で、フォームの CSRF トークンも検証します。同じクライアントから 5 分以内に 5 回ログインに失敗すると、しばらく `429 Too Many Requests` と `Retry-After` を返して試行を制限します。HTTPS の Tailscale エンドポイント経由で利用してください。
 
 ### MCP トークンの発行と失効
 
