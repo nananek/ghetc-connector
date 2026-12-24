@@ -40,6 +40,16 @@ ghetc-connector :8080
 
 MCP の HTTP ハンドラはステートレスに動作し、`Mcp-Session-Id` を使いません。Web のログインセッションはメモリに保持し、有効期限は 12 時間です。サーバーを再起動するとログインし直しになります。
 
+## 既成イメージ(GHCR)
+
+`main` への push と `v*` タグの push で、GitHub Actions が `ghcr.io/nananek/ghetc-connector` をビルドして GHCR に push します。手動実行(`workflow_dispatch`)もできます。
+
+```sh
+docker pull ghcr.io/nananek/ghetc-connector:latest
+```
+
+`main` では `latest`・`main`・`sha-<commit>`、`v*` タグではタグ名と `sha-<commit>` が付きます。ローカルの `compose.yaml` は引き続きソースからビルドします。GHCR パッケージの公開範囲は GitHub の Packages 設定で変更してください。
+
 ## 必要なもの
 
 - Docker と Docker Compose
