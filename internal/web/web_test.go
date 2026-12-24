@@ -165,6 +165,32 @@ func TestLoginRequiredAndCookieAttributes(t *testing.T) {
 	if rec.Header().Get("Content-Security-Policy") == "" {
 		t.Fatal("missing CSP header")
 	}
+	for name, want := range map[string]string{
+		"Content-Security-Policy": "default-src 'none'",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Cache-Control":           "no-store",
+		"X-Content-Type-Options":  "nosniff",
+	} {
+		if got := rec.Header().Get(name); !strings.Contains(got, want) {
+			t.Errorf("header %s = %q, want containing %q", name, got, want)
+		}
+	}
+}
+
+func TestSessionExpires(t *testing.T) {
+	e := newTestEnv(t)
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	e.svc.now = func() time.Time { return now }
+	e.login()
+	if rec := e.request(http.MethodGet, "/", nil); rec.Code != http.StatusOK {
+		t.Fatalf("authenticated / = %d", rec.Code)
+	}
+	now = now.Add(sessionTTL + time.Second)
+	rec := e.request(http.MethodGet, "/", nil)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("expired session / = %d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
 }
 
 func TestTokenIssueShownOnceAndRevoke(t *testing.T) {
@@ -182,8 +208,12 @@ func TestTokenIssueShownOnceAndRevoke(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("token issue without csrf = %d", rec.Code)
 	}
+	rec = e.request(http.MethodPost, "/tokens", url.Values{"name": {"desktop"}, "csrf_token": {"wrong"}})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("token issue with wrong csrf = %d", rec.Code)
+	}
 	if len(e.store.List()) != 0 {
-		t.Fatal("token issued without csrf")
+		t.Fatal("token issued without valid csrf")
 	}
 
 	rec = e.request(http.MethodPost, "/tokens", url.Values{"name": {"desktop client"}, "csrf_token": {csrf}})

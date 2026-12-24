@@ -293,9 +293,12 @@ ghetc-connector version
 ## 開発
 
 ```sh
-go test ./...
+go test ./...        # バックエンドテストと e2e テスト
+go test -race ./...
 go build ./cmd/ghetc-connector
 ```
+
+`.github/workflows/ci.yml` で、push と Pull Request ごとにバックエンドテスト、e2e テスト、`go vet`、フォーマット検査、ビルドを実行します。e2e テストはテスト内でバイナリをビルドし、TLS リバースプロキシと偽の forge API を使って、ログイン・トークン発行・MCP 接続・Web 承認・拒否・質問・失効までを通しで確認します。
 
 主なディレクトリは次のとおりです。
 
@@ -311,4 +314,5 @@ go build ./cmd/ghetc-connector
 | `internal/discord` | Discord REST クライアント、Gateway 接続、承認カード、操作の処理 |
 | `internal/audit` | ローテーション付き監査ログ |
 | `internal/httpserver` | Bearer 認証、`/mcp`・`/healthz`・Web コンソールの HTTP ハンドラ |
+| `e2e` | 実バイナリを使ったエンドツーエンドテスト |
 | `deploy/tailscale` | Tailscale serve の設定 |

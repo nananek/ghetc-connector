@@ -360,11 +360,8 @@ func clientKey(r *http.Request) string {
 }
 
 func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
-	sessionID, st, ok := s.requireAuth(w, r)
+	sessionID, _, ok := s.requireAuthCSRF(w, r)
 	if !ok {
-		return
-	}
-	if !s.verifyCSRF(w, r, st.csrf) {
 		return
 	}
 	s.mu.Lock()
@@ -394,18 +391,12 @@ func (s *Service) handleTokensPage(w http.ResponseWriter, r *http.Request) {
 		NewToken: fl.token,
 		NewName:  fl.name,
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := pageTemplates.ExecuteTemplate(w, "tokens", data); err != nil {
-		s.logger.Error("render tokens page", "error", err)
-	}
+	s.renderTemplate(w, "tokens", data)
 }
 
 func (s *Service) handleIssueToken(w http.ResponseWriter, r *http.Request) {
-	sessionID, st, ok := s.requireAuth(w, r)
+	sessionID, st, ok := s.requireAuthCSRF(w, r)
 	if !ok {
-		return
-	}
-	if !s.verifyCSRF(w, r, st.csrf) {
 		return
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
@@ -415,8 +406,7 @@ func (s *Service) handleIssueToken(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.writeAudit(map[string]any{
-		"type": "token_issued", "time": s.now().UTC().Format(time.RFC3339Nano),
+	s.writeAuditRecord("token_issued", map[string]any{
 		"id": rec.ID, "name": rec.Name, "prefix": rec.Prefix, "actor": "web:" + st.username,
 	})
 	s.setFlash(sessionID, flash{token: token, name: rec.Name})
@@ -424,11 +414,8 @@ func (s *Service) handleIssueToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
-	sessionID, st, ok := s.requireAuth(w, r)
+	sessionID, st, ok := s.requireAuthCSRF(w, r)
 	if !ok {
-		return
-	}
-	if !s.verifyCSRF(w, r, st.csrf) {
 		return
 	}
 	id := strings.TrimSpace(r.PostFormValue("id"))
@@ -448,8 +435,7 @@ func (s *Service) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.writeAudit(map[string]any{
-		"type": "token_revoked", "time": s.now().UTC().Format(time.RFC3339Nano),
+	s.writeAuditRecord("token_revoked", map[string]any{
 		"id": id, "actor": "web:" + st.username,
 	})
 	s.setFlash(sessionID, flash{msg: "トークンを失効しました。"})
@@ -485,18 +471,12 @@ func (s *Service) handleApprovalsPage(w http.ResponseWriter, r *http.Request) {
 		basePage:  s.newBasePage("approvals", st, fl),
 		Approvals: views,
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := pageTemplates.ExecuteTemplate(w, "approvals", data); err != nil {
-		s.logger.Error("render approvals page", "error", err)
-	}
+	s.renderTemplate(w, "approvals", data)
 }
 
 func (s *Service) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
-	sessionID, st, ok := s.requireAuth(w, r)
+	sessionID, st, ok := s.requireAuthCSRF(w, r)
 	if !ok {
-		return
-	}
-	if !s.verifyCSRF(w, r, st.csrf) {
 		return
 	}
 	id := strings.TrimSpace(r.PostFormValue("id"))
@@ -553,6 +533,17 @@ func (s *Service) newBasePage(active string, st *session, fl flash) basePage {
 		Message:      fl.msg,
 		Error:        fl.err,
 	}
+}
+
+func (s *Service) requireAuthCSRF(w http.ResponseWriter, r *http.Request) (string, *session, bool) {
+	sessionID, st, ok := s.requireAuth(w, r)
+	if !ok {
+		return "", nil, false
+	}
+	if !s.verifyCSRF(w, r, st.csrf) {
+		return "", nil, false
+	}
+	return sessionID, st, true
 }
 
 func (s *Service) requireAuth(w http.ResponseWriter, r *http.Request) (string, *session, bool) {
@@ -643,6 +634,21 @@ func (s *Service) writeAudit(v any) {
 	}
 	if err := s.audit.Log(v); err != nil {
 		s.logger.Error("write audit log", "error", err)
+	}
+}
+
+func (s *Service) writeAuditRecord(event string, fields map[string]any) {
+	rec := map[string]any{"type": event, "time": s.now().UTC().Format(time.RFC3339Nano)}
+	for k, v := range fields {
+		rec[k] = v
+	}
+	s.writeAudit(rec)
+}
+
+func (s *Service) renderTemplate(w http.ResponseWriter, name string, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := pageTemplates.ExecuteTemplate(w, name, data); err != nil {
+		s.logger.Error("render page", "template", name, "error", err)
 	}
 }
 
