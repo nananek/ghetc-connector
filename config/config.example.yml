@@ -1,0 +1,31 @@
+listen_addr: ":8080"
+state_dir: "/var/lib/ghetc-connector"
+approval_timeout_sec: 600
+max_pending: 32
+
+web:
+  username: admin
+  # `ghetc-connector hash-password` の出力に置き換える(平文は書かない)
+  password_hash: "REPLACE_WITH_BCRYPT_HASH"
+
+remote:
+  github:
+    name: GitHub
+    url: https://github.com
+    token: REPLACE_WITH_GITHUB_TOKEN
+    type: github
+    allowed_repos:
+      - your-org/your-repo
+  gitea:
+    name: Gitea
+    url: https://gitea.example.com
+    token: REPLACE_WITH_GITEA_TOKEN
+    type: gitea
+    allowed_repos:
+      - your-org/your-repo
+
+discord:
+  token: REPLACE_WITH_DISCORD_BOT_TOKEN
+  channel_id: 123456789012345678
+  host: https://discord.com
+  allowed_user_ids: []

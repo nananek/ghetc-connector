@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nananek/ghetc-connector/internal/approval"
+	"github.com/nananek/ghetc-connector/internal/forge"
 )
 
 type mutationSpec struct {
@@ -15,6 +16,12 @@ type mutationSpec struct {
 	provider    string
 	repository  string
 	fields      []approval.Field
+	branchWrite *branchWriteSpec
+}
+
+type branchWriteSpec struct {
+	operation forge.BranchOperation
+	ref       string
 }
 
 // runApproved submits one approval request, waits for a human decision, and
@@ -23,17 +30,37 @@ type mutationSpec struct {
 func runApproved[Out any](ctx context.Context, s *Service, spec mutationSpec, exec func(context.Context) (Out, error)) (Out, error) {
 	var zero Out
 	if !s.approvalEnabled || s.queue == nil {
-		return zero, fmt.Errorf("mutation tools are disabled because Discord approval is not configured")
+		return zero, fmt.Errorf("mutation tools are disabled because approval is not configured")
+	}
+	providerLabel := spec.provider
+	if s.registry != nil {
+		if p, err := s.registry.Get(spec.provider); err == nil {
+			providerLabel = p.Label()
+		}
 	}
 	req := approval.Request{
-		Action:      spec.action,
-		ActionLabel: spec.actionLabel,
-		Provider:    spec.provider,
-		Repository:  spec.repository,
-		Fields:      append([]approval.Field(nil), spec.fields...),
+		Action:        spec.action,
+		ActionLabel:   spec.actionLabel,
+		Provider:      spec.provider,
+		ProviderLabel: providerLabel,
+		Repository:    spec.repository,
+		Fields:        append([]approval.Field(nil), spec.fields...),
 	}
 	if err := approval.ValidateRequest(req); err != nil {
 		return zero, err
+	}
+	if spec.branchWrite != nil {
+		p, err := s.providerRepo(spec.provider, spec.repository)
+		if err != nil {
+			return zero, err
+		}
+		repo, err := p.GetRepository(ctx, spec.repository)
+		if err != nil {
+			return zero, err
+		}
+		if err := forge.ValidateDirectBranchWrite(repo.DefaultBranch, spec.branchWrite.operation, spec.branchWrite.ref); err != nil {
+			return zero, err
+		}
 	}
 	pending, err := s.queue.Submit(req)
 	if err != nil {

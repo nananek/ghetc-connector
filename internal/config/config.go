@@ -1,9 +1,9 @@
-// Package config loads the strict JSON configuration for ghetc-connector.
+// Package config loads the strict YAML configuration for ghetc-connector.
 package config
 
 import (
 	"bytes"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -13,63 +13,85 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/crypto/bcrypt"
+	"gopkg.in/yaml.v3"
+
 	"github.com/nananek/ghetc-connector/internal/forge"
 )
 
 const (
-	DefaultConfigPath      = "/etc/ghetc-connector/config.json"
+	DefaultConfigPath      = "/etc/ghetc-connector/config.yml"
 	DefaultListenAddr      = ":8080"
-	DefaultBearerTokenFile = "/run/secrets/mcp_bearer_token"
 	DefaultStateDir        = "/var/lib/ghetc-connector"
 	DefaultDiscordBaseURL  = "https://discord.com/api/v10"
 	DefaultApprovalTimeout = 600
 	DefaultMaxPending      = 32
 	MinApprovalTimeoutSec  = 60
 	MaxApprovalTimeoutSec  = 3600
-	MinBearerTokenLength   = 32
 )
 
 type Config struct {
-	ListenAddr         string                    `json:"listen_addr"`
-	BearerTokenFile    string                    `json:"bearer_token_file"`
-	StateDir           string                    `json:"state_dir"`
-	ApprovalTimeoutSec int                       `json:"approval_timeout_sec"`
-	MaxPending         int                       `json:"max_pending"`
-	Discord            DiscordConfig             `json:"discord"`
-	Providers          map[string]ProviderConfig `json:"providers"`
+	ListenAddr         string                    `yaml:"listen_addr"`
+	StateDir           string                    `yaml:"state_dir"`
+	ApprovalTimeoutSec int                       `yaml:"approval_timeout_sec"`
+	MaxPending         int                       `yaml:"max_pending"`
+	Web                WebConfig                 `yaml:"web"`
+	Discord            DiscordConfig             `yaml:"discord"`
+	Remote             map[string]ProviderConfig `yaml:"remote"`
+}
+
+type WebConfig struct {
+	Username     string `yaml:"username"`
+	PasswordHash string `yaml:"password_hash"`
 }
 
 type DiscordConfig struct {
-	BaseURL        string   `json:"base_url"`
-	TokenFile      string   `json:"token_file"`
-	ChannelID      string   `json:"channel_id"`
-	AllowedUserIDs []string `json:"allowed_user_ids"`
+	BaseURL        string `yaml:"host"`
+	Token          string `yaml:"token"`
+	ChannelID      ID     `yaml:"channel_id"`
+	AllowedUserIDs []ID   `yaml:"allowed_user_ids"`
 }
 
 func (d DiscordConfig) Enabled() bool {
-	return d.TokenFile != "" || d.ChannelID != ""
+	return d.Token != "" || d.ChannelID != ""
 }
 
 type ProviderConfig struct {
-	Type         string   `json:"type"`
-	BaseURL      string   `json:"base_url"`
-	TokenFile    string   `json:"token_file"`
-	AllowedRepos []string `json:"allowed_repos"`
+	Name         string   `yaml:"name"`
+	Type         string   `yaml:"type"`
+	URL          string   `yaml:"url"`
+	Token        string   `yaml:"token"`
+	AllowedRepos []string `yaml:"allowed_repos"`
+
+	// BaseURL is the provider API endpoint derived from URL.
+	BaseURL string `yaml:"-"`
 }
 
-var snowflakeRE = regexp.MustCompile(`^[0-9]{5,25}$`)
+// ID accepts a string or integer YAML scalar and stores its text form.
+type ID string
+
+func (id *ID) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || (node.Tag != "!!str" && node.Tag != "!!int") {
+		return fmt.Errorf("must be a string or integer")
+	}
+	*id = ID(node.Value)
+	return nil
+}
+
+func (id ID) String() string { return string(id) }
+
+var idRE = regexp.MustCompile(`^[0-9]{1,25}$`)
 
 func defaults() *Config {
 	return &Config{
 		ListenAddr:         DefaultListenAddr,
-		BearerTokenFile:    DefaultBearerTokenFile,
 		StateDir:           DefaultStateDir,
 		ApprovalTimeoutSec: DefaultApprovalTimeout,
 		MaxPending:         DefaultMaxPending,
 		Discord: DiscordConfig{
 			BaseURL: DefaultDiscordBaseURL,
 		},
-		Providers: map[string]ProviderConfig{},
+		Remote: map[string]ProviderConfig{},
 	}
 }
 
@@ -94,14 +116,17 @@ func Load(path string) (*Config, error) {
 
 func Parse(data []byte) (*Config, error) {
 	cfg := defaults()
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
 	if err := dec.Decode(cfg); err != nil {
-		return nil, fmt.Errorf("invalid JSON: %w", err)
+		return nil, fmt.Errorf("invalid YAML: %w", err)
 	}
-	var extra json.RawMessage
-	if err := dec.Decode(&extra); err != io.EOF {
-		return nil, fmt.Errorf("config must contain exactly one JSON object")
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return nil, fmt.Errorf("config must contain exactly one YAML document")
+		}
+		return nil, fmt.Errorf("invalid YAML: %w", err)
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -117,9 +142,6 @@ func (c *Config) Validate() error {
 	if !strings.Contains(c.ListenAddr, ":") {
 		return fmt.Errorf("listen_addr must be host:port or :port")
 	}
-	if c.BearerTokenFile == "" || !filepath.IsAbs(c.BearerTokenFile) {
-		return fmt.Errorf("bearer_token_file must be an absolute path")
-	}
 	if c.StateDir == "" || !filepath.IsAbs(c.StateDir) {
 		return fmt.Errorf("state_dir must be an absolute path")
 	}
@@ -129,38 +151,71 @@ func (c *Config) Validate() error {
 	if c.MaxPending < 1 || c.MaxPending > 256 {
 		return fmt.Errorf("max_pending must be between 1 and 256")
 	}
+	if err := c.Web.validate(); err != nil {
+		return err
+	}
 	if err := c.Discord.validate(); err != nil {
 		return err
 	}
-	if len(c.Providers) == 0 {
-		return fmt.Errorf("providers must contain at least one provider")
+	if len(c.Remote) == 0 {
+		return fmt.Errorf("remote must contain at least one provider")
 	}
-	for name, p := range c.Providers {
+	for name, p := range c.Remote {
 		if err := forge.ValidateProviderName(name); err != nil {
-			return fmt.Errorf("providers.%s: %w", name, err)
+			return fmt.Errorf("remote.%s: %w", name, err)
 		}
 		if p.Type != "github" && p.Type != "gitea" {
-			return fmt.Errorf("providers.%s.type must be github or gitea", name)
+			return fmt.Errorf("remote.%s.type must be github or gitea", name)
 		}
-		if p.BaseURL == "" {
-			if p.Type == "gitea" {
-				return fmt.Errorf("providers.%s.base_url is required for gitea", name)
+		p.Name = strings.TrimSpace(p.Name)
+		if p.Name == "" {
+			p.Name = name
+		}
+		if err := validateDisplayName(fmt.Sprintf("remote.%s.name", name), p.Name); err != nil {
+			return err
+		}
+		token, err := normalizeToken(fmt.Sprintf("remote.%s.token", name), p.Token, 1)
+		if err != nil {
+			return err
+		}
+		p.Token = token
+		p.URL = strings.TrimSpace(p.URL)
+		baseURL, err := providerAPIBaseURL(name, p.Type, p.URL)
+		if err != nil {
+			return err
+		}
+		p.BaseURL = baseURL
+		p.AllowedRepos = append([]string(nil), p.AllowedRepos...)
+		for i, repo := range p.AllowedRepos {
+			if err := forge.ValidateRepo(strings.TrimSpace(repo)); err != nil {
+				return fmt.Errorf("remote.%s.allowed_repos[%d]: %w", name, i, err)
 			}
-			c.Providers[name] = ProviderConfig{Type: p.Type, BaseURL: "https://api.github.com", TokenFile: p.TokenFile, AllowedRepos: p.AllowedRepos}
-			p = c.Providers[name]
+			p.AllowedRepos[i] = strings.TrimSpace(repo)
 		}
-		u, err := url.Parse(p.BaseURL)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return fmt.Errorf("providers.%s.base_url must be an http(s) URL without userinfo, query, or fragment", name)
+		c.Remote[name] = p
+	}
+	return nil
+}
+
+func (w *WebConfig) validate() error {
+	w.Username = strings.TrimSpace(w.Username)
+	if w.Username == "" || len(w.Username) > 100 {
+		return fmt.Errorf("web.username must be 1 to 100 characters")
+	}
+	for _, r := range w.Username {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return fmt.Errorf("web.username contains whitespace or control characters")
 		}
-		if p.TokenFile == "" || !filepath.IsAbs(p.TokenFile) {
-			return fmt.Errorf("providers.%s.token_file must be an absolute path", name)
-		}
-		for _, repo := range p.AllowedRepos {
-			if err := forge.ValidateRepo(repo); err != nil {
-				return fmt.Errorf("providers.%s.allowed_repos: %w", name, err)
-			}
-		}
+	}
+	w.PasswordHash = strings.TrimSpace(w.PasswordHash)
+	if w.PasswordHash == "" {
+		return fmt.Errorf("web.password_hash is required")
+	}
+	if len(w.PasswordHash) != 60 {
+		return fmt.Errorf("web.password_hash must be a bcrypt hash")
+	}
+	if _, err := bcrypt.Cost([]byte(w.PasswordHash)); err != nil {
+		return fmt.Errorf("web.password_hash must be a bcrypt hash")
 	}
 	return nil
 }
@@ -171,27 +226,36 @@ func (d *DiscordConfig) validate() error {
 		d.BaseURL = DefaultDiscordBaseURL
 	}
 	if !d.Enabled() {
-		if d.TokenFile != "" || d.ChannelID != "" {
-			return fmt.Errorf("discord.token_file and discord.channel_id must both be set or both be empty")
+		if d.Token != "" || d.ChannelID != "" {
+			return fmt.Errorf("discord.token and discord.channel_id must both be set or both be empty")
 		}
 		if len(d.AllowedUserIDs) > 0 {
 			return fmt.Errorf("discord.allowed_user_ids requires discord to be enabled")
 		}
 		return nil
 	}
-	if d.TokenFile == "" || !filepath.IsAbs(d.TokenFile) {
-		return fmt.Errorf("discord.token_file must be an absolute path when Discord is enabled")
+	if d.Token == "" {
+		return fmt.Errorf("discord.token and discord.channel_id must both be set or both be empty")
 	}
-	if !snowflakeRE.MatchString(d.ChannelID) {
+	if d.ChannelID == "" {
+		return fmt.Errorf("discord.token and discord.channel_id must both be set or both be empty")
+	}
+	token, err := normalizeToken("discord.token", d.Token, 1)
+	if err != nil {
+		return err
+	}
+	d.Token = token
+	if !idRE.MatchString(d.ChannelID.String()) {
 		return fmt.Errorf("discord.channel_id must be a numeric Discord channel ID")
 	}
 	u, err := url.Parse(d.BaseURL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("discord.base_url must be an http(s) URL without userinfo, query, or fragment")
+		return fmt.Errorf("discord.host must be an http(s) URL without userinfo, query, or fragment")
 	}
 	seen := make(map[string]struct{}, len(d.AllowedUserIDs))
-	for _, id := range d.AllowedUserIDs {
-		if !snowflakeRE.MatchString(id) {
+	for _, raw := range d.AllowedUserIDs {
+		id := raw.String()
+		if !idRE.MatchString(id) {
 			return fmt.Errorf("discord.allowed_user_ids contains a non-numeric ID")
 		}
 		if _, ok := seen[id]; ok {
@@ -202,33 +266,60 @@ func (d *DiscordConfig) validate() error {
 	return nil
 }
 
-// ReadSecretFile reads a single secret, trimming surrounding whitespace and
-// rejecting empty values or embedded control characters.
-func ReadSecretFile(path, label string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read %s: %w", label, err)
+func normalizeToken(field, value string, minLen int) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", fmt.Errorf("%s is required", field)
 	}
-	s := strings.TrimSpace(string(data))
-	if s == "" {
-		return "", fmt.Errorf("%s is empty", label)
+	if len(value) < minLen {
+		return "", fmt.Errorf("%s must be at least %d characters", field, minLen)
 	}
-	for _, r := range s {
+	for _, r := range value {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return "", fmt.Errorf("%s contains whitespace or control characters", label)
+			return "", fmt.Errorf("%s contains whitespace or control characters", field)
 		}
 	}
-	return s, nil
+	return value, nil
 }
 
-// ReadBearerToken loads and checks the MCP bearer token.
-func ReadBearerToken(path string) (string, error) {
-	token, err := ReadSecretFile(path, "bearer token")
-	if err != nil {
-		return "", err
+func validateDisplayName(field, value string) error {
+	if value == "" || len([]rune(value)) > 100 {
+		return fmt.Errorf("%s must be 1 to 100 characters", field)
 	}
-	if len(token) < MinBearerTokenLength {
-		return "", fmt.Errorf("bearer token must be at least %d characters", MinBearerTokenLength)
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%s contains a control character", field)
+		}
 	}
-	return token, nil
+	return nil
+}
+
+func providerAPIBaseURL(name, kind, raw string) (string, error) {
+	if raw == "" {
+		if kind == "github" {
+			return "https://api.github.com", nil
+		}
+		return "", fmt.Errorf("remote.%s.url is required for gitea", name)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("remote.%s.url must be an http(s) URL without userinfo, query, or fragment", name)
+	}
+	u.RawPath = ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	if u.Path == "" {
+		switch kind {
+		case "github":
+			if strings.EqualFold(u.Host, "github.com") {
+				return "https://api.github.com", nil
+			}
+			if strings.EqualFold(u.Host, "api.github.com") {
+				return u.Scheme + "://" + u.Host, nil
+			}
+			return u.Scheme + "://" + u.Host + "/api/v3", nil
+		case "gitea":
+			return u.Scheme + "://" + u.Host + "/api/v1", nil
+		}
+	}
+	return strings.TrimRight(u.String(), "/"), nil
 }

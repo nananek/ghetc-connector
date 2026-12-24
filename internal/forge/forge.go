@@ -20,6 +20,7 @@ const (
 // Provider is one configured GitHub or Gitea instance.
 type Provider interface {
 	Name() string
+	Label() string
 	Type() string
 	CheckRepo(repo string) error
 

@@ -10,15 +10,10 @@ services:
     restart: unless-stopped
     read_only: true
     environment:
-      GHETC_CONFIG: /etc/ghetc-connector/config.json
+      GHETC_CONFIG: /etc/ghetc-connector/config.yml
     volumes:
-      - ./config/config.json:/etc/ghetc-connector/config.json:ro
+      - ./config/config.yml:/etc/ghetc-connector/config.yml:ro
       - connector-state:/var/lib/ghetc-connector
-    secrets:
-      - mcp_bearer_token
-      - github_token
-      - gitea_token
-      - discord_bot_token
     # Deliberately no "ports": the HTTP endpoint is reachable only from the
     # tailscale sidecar on the private compose network.
     healthcheck:
@@ -55,16 +50,6 @@ services:
 volumes:
   connector-state:
   tailscale-state:
-
-secrets:
-  mcp_bearer_token:
-    file: ./secrets/mcp_bearer_token
-  github_token:
-    file: ./secrets/github_token
-  gitea_token:
-    file: ./secrets/gitea_token
-  discord_bot_token:
-    file: ./secrets/discord_bot_token
 
 networks:
   backend:

@@ -2,9 +2,8 @@
 .tmp
 .env
 *.env
-config/config.json
-secrets/*
-!secrets/.gitkeep
+config/config.yml
+config/config.yaml
 state
 docs
 README.md

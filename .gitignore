@@ -1,8 +1,7 @@
-# secrets and local deployment state
+# local deployment state (config.yml contains tokens)
 .env
-secrets/*
-!secrets/.gitkeep
-config/config.json
+config/config.yml
+config/config.yaml
 state/
 .tmp/
 *.out

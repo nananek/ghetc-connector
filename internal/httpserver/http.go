@@ -1,10 +1,8 @@
-// Package httpserver exposes the MCP Streamable HTTP endpoint behind bearer
-// authentication and a minimal unauthenticated health endpoint.
+// Package httpserver exposes the MCP Streamable HTTP endpoint and the
+// authenticated Web console behind a minimal unauthenticated health endpoint.
 package httpserver
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -15,33 +13,38 @@ import (
 
 const maxRequestBodyBytes = 2 << 20
 
+type TokenValidator interface {
+	Valid(token string) bool
+}
+
 type Handler struct {
 	mcp    *mcp.StreamableHTTPHandler
-	token  [32]byte
+	tokens TokenValidator
+	web    http.Handler
 	logger *slog.Logger
 }
 
-// New builds the HTTP handler. The MCP endpoint ignores Mcp-Session-Id and
-// handles each request statelessly, which works behind tailscale serve and
-// through container restarts.
-func New(server *mcp.Server, bearerToken string, logger *slog.Logger, keepAlive time.Duration) http.Handler {
+// New builds the HTTP handler. The MCP endpoint uses issued bearer tokens and
+// handles each request statelessly, which works through tailscale serve and
+// container restarts. Other paths are delegated to the Web console.
+func New(server *mcp.Server, tokens TokenValidator, web http.Handler, logger *slog.Logger, keepAlive time.Duration) http.Handler {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(discard{}, nil))
 	}
 	if keepAlive <= 0 {
 		keepAlive = 15 * time.Second
 	}
-	h := &Handler{
+	return &Handler{
 		mcp: mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 			Stateless:           true,
 			Logger:              logger,
 			StreamKeepAlive:     keepAlive,
 			MaxRequestBodyBytes: maxRequestBodyBytes,
 		}),
-		token:  sha256.Sum256([]byte(bearerToken)),
+		tokens: tokens,
+		web:    web,
 		logger: logger,
 	}
-	return h
 }
 
 type discard struct{}
@@ -71,7 +74,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		h.mcp.ServeHTTP(w, r)
 	default:
-		http.NotFound(w, r)
+		if h.web == nil {
+			http.NotFound(w, r)
+			return
+		}
+		h.web.ServeHTTP(w, r)
 	}
 }
 
@@ -82,9 +89,8 @@ func (h *Handler) authorized(r *http.Request) bool {
 		return false
 	}
 	value = strings.TrimSpace(value)
-	if value == "" {
+	if value == "" || h.tokens == nil {
 		return false
 	}
-	got := sha256.Sum256([]byte(value))
-	return subtle.ConstantTimeCompare(got[:], h.token[:]) == 1
+	return h.tokens.Valid(value)
 }
