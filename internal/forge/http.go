@@ -22,6 +22,7 @@ const (
 
 type apiClient struct {
 	name         string
+	label        string
 	kind         string
 	baseURL      string
 	token        string
@@ -31,6 +32,7 @@ type apiClient struct {
 
 type ClientConfig struct {
 	Name         string
+	Label        string
 	Kind         string
 	BaseURL      string
 	Token        string
@@ -77,6 +79,7 @@ func newAPIClient(cfg ClientConfig) (*apiClient, error) {
 	}
 	return &apiClient{
 		name:         cfg.Name,
+		label:        cfg.Label,
 		kind:         cfg.Kind,
 		baseURL:      strings.TrimRight(u.String(), "/"),
 		token:        cfg.Token,
@@ -86,6 +89,12 @@ func newAPIClient(cfg ClientConfig) (*apiClient, error) {
 }
 
 func (c *apiClient) Name() string { return c.name }
+func (c *apiClient) Label() string {
+	if c.label != "" {
+		return c.label
+	}
+	return c.name
+}
 func (c *apiClient) Type() string { return c.kind }
 
 func (c *apiClient) CheckRepo(repo string) error {

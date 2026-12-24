@@ -20,7 +20,7 @@ const serverInstructions = `ghetc-connector exposes GitHub and Gitea operations.
 
 Read-only tools (list/get) run immediately without approval.
 
-Mutation tools (create/update/comment/review/merge/workflow dispatch/rerun/cancel) require human approval. Each call posts an approval card to Discord and blocks until the approver chooses approve, reject, or ask a question. Nothing is sent to GitHub or Gitea before approval.
+Mutation tools (create/update/comment/review/merge/workflow dispatch/rerun/cancel) require human approval. Each call blocks until the approver chooses approve, reject, or ask a question in Discord or the Web approval console. Nothing is sent to GitHub or Gitea before approval.
 
 If the approver asks a question or gives rework instructions, the operation was NOT executed. Read the returned question, revise the arguments (or explain the change in the new request), and call the mutation tool again; that creates a new approval card. Never treat a question as approval. If approval is denied, timed out, or canceled, do not execute the operation by another route.`
 

@@ -96,8 +96,12 @@ func buildEmbed(e approval.Entry, res *approval.Resolution) Embed {
 		}
 	}
 
+	providerLabel := e.Request.ProviderLabel
+	if providerLabel == "" {
+		providerLabel = e.Request.Provider
+	}
 	addField("操作", fmt.Sprintf("%s (%s)", e.Request.ActionLabel, e.Request.Action))
-	addField("対象", e.Request.Provider+" / "+e.Request.Repository)
+	addField("対象", providerLabel+" / "+e.Request.Repository)
 
 	if res != nil && res.Kind == approval.KindQuestion {
 		addLong("質問", res.Question)

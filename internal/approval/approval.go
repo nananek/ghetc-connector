@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -55,11 +56,12 @@ type Field struct {
 
 // Request describes exactly what will be changed if approved.
 type Request struct {
-	Action      string  `json:"action"`
-	ActionLabel string  `json:"action_label"`
-	Provider    string  `json:"provider"`
-	Repository  string  `json:"repository"`
-	Fields      []Field `json:"fields"`
+	Action        string  `json:"action"`
+	ActionLabel   string  `json:"action_label"`
+	Provider      string  `json:"provider"`
+	ProviderLabel string  `json:"provider_label,omitempty"`
+	Repository    string  `json:"repository"`
+	Fields        []Field `json:"fields"`
 }
 
 // Entry is an immutable pending request stored in the queue.
@@ -170,6 +172,11 @@ func ValidateRequest(req Request) error {
 	if err := validateToken("provider", req.Provider, 32); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
+	if req.ProviderLabel != "" {
+		if err := validateDisplayLabel("provider_label", req.ProviderLabel, 100); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+		}
+	}
 	if err := validateToken("repository", req.Repository, 200); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
@@ -212,6 +219,18 @@ func validateToken(name, value string, max int) error {
 	for _, r := range value {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
 			return fmt.Errorf("%s contains whitespace or control characters", name)
+		}
+	}
+	return nil
+}
+
+func validateDisplayLabel(name, value string, max int) error {
+	if strings.TrimSpace(value) == "" || utf8.RuneCountInString(value) > max {
+		return fmt.Errorf("%s must be 1 to %d characters", name, max)
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%s contains a control character", name)
 		}
 	}
 	return nil
@@ -436,6 +455,24 @@ func (q *Queue) Wait(ctx context.Context, p Pending) Resolution {
 		q.Cancel(p.ID)
 		return <-p.Outcome
 	}
+}
+
+// ListPending returns a snapshot of requests waiting for a human decision,
+// ordered by submission time.
+func (q *Queue) ListPending() []Entry {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := make([]Entry, 0, len(q.pending))
+	for _, item := range q.pending {
+		out = append(out, item.entry)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ReceivedAt.Equal(out[j].ReceivedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].ReceivedAt.Before(out[j].ReceivedAt)
+	})
+	return out
 }
 
 // PendingCount reports the number of requests waiting for a human decision.

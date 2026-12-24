@@ -11,7 +11,7 @@ import (
 	"github.com/nananek/ghetc-connector/internal/forge"
 )
 
-const approvalNote = " Requires Discord approval: the call blocks while an approval card is shown; if the approver asks a question or requests changes, nothing is executed and the tool returns the question so you can revise and call again."
+const approvalNote = " Requires human approval in Discord or the Web approval console: the call blocks while an approval card is shown; if the approver asks a question or requests changes, nothing is executed and the tool returns the question so you can revise and call again."
 
 func (s *Service) registerMutationTools(server *mcp.Server) {
 	addMutation(server, "create_issue", "Create issue",

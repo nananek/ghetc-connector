@@ -1,97 +1,187 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
+	"fmt"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
-func minimalJSON(extra string) string {
-	return `{
-  "bearer_token_file": "/run/secrets/bearer",
-  "state_dir": "/var/lib/ghetc",
-  "providers": {
-    "github": {"type": "github", "token_file": "/run/secrets/github"}
-  }` + extra + `
-}`
+func testPasswordHash(t *testing.T) string {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(hash)
+}
+
+func baseYAML(hash string, extra string) string {
+	return fmt.Sprintf(`
+listen_addr: ":8080"
+state_dir: "/var/lib/ghetc"
+web:
+  username: admin
+  password_hash: %q
+remote:
+  github:
+    name: GitHub
+    url: https://github.com
+    token: ghp_test
+    type: github
+%s
+`, hash, extra)
 }
 
 func TestParseDefaultsAndValidation(t *testing.T) {
-	cfg, err := Parse([]byte(minimalJSON(``)))
+	cfg, err := Parse([]byte(baseYAML(testPasswordHash(t), "")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.ListenAddr != ":8080" || cfg.ApprovalTimeoutSec != 600 || cfg.MaxPending != 32 {
 		t.Fatalf("defaults = %+v", cfg)
 	}
-	if cfg.Providers["github"].BaseURL != "https://api.github.com" {
-		t.Fatalf("github base URL = %q", cfg.Providers["github"].BaseURL)
+	gh := cfg.Remote["github"]
+	if gh.Name != "GitHub" || gh.BaseURL != "https://api.github.com" || gh.URL != "https://github.com" {
+		t.Fatalf("github config = %+v", gh)
 	}
 	if cfg.Discord.BaseURL != DefaultDiscordBaseURL || cfg.Discord.Enabled() {
 		t.Fatalf("discord defaults = %+v", cfg.Discord)
 	}
 
-	validDiscord := `,"discord":{"token_file":"/run/secrets/discord","channel_id":"123456789012345678","allowed_user_ids":["123456789012345678"]}`
-	cfg, err = Parse([]byte(minimalJSON(validDiscord)))
+	withDiscord := baseYAML(testPasswordHash(t), `
+discord:
+  token: discord_test
+  channel_id: 123
+  host: https://discord.example.test/
+  allowed_user_ids: [123456789012345678, "223456789012345678"]
+`)
+	cfg, err = Parse([]byte(withDiscord))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Discord.Enabled() {
-		t.Fatal("discord should be enabled")
+	if !cfg.Discord.Enabled() || cfg.Discord.ChannelID.String() != "123" {
+		t.Fatalf("discord = %+v", cfg.Discord)
+	}
+	if cfg.Discord.BaseURL != "https://discord.example.test/" {
+		t.Fatalf("discord host = %q", cfg.Discord.BaseURL)
+	}
+	if len(cfg.Discord.AllowedUserIDs) != 2 || cfg.Discord.AllowedUserIDs[0].String() != "123456789012345678" {
+		t.Fatalf("allowed users = %+v", cfg.Discord.AllowedUserIDs)
 	}
 }
 
-func TestParseRejectsInvalidConfig(t *testing.T) {
+func TestParseProviderURLsAndDefaults(t *testing.T) {
+	hash := testPasswordHash(t)
 	cases := []struct {
-		name string
-		json string
+		name    string
+		remote  string
+		type_   string
+		wantURL string
 	}{
-		{"unknown field", minimalJSON(`,"extra":1`)},
-		{"no providers", `{"bearer_token_file":"/b","state_dir":"/s","providers":{}}`},
-		{"relative token", `{"bearer_token_file":"token","state_dir":"/s","providers":{"github":{"type":"github","token_file":"/t"}}}`},
-		{"relative state", `{"bearer_token_file":"/b","state_dir":"state","providers":{"github":{"type":"github","token_file":"/t"}}}`},
-		{"bad type", `{"bearer_token_file":"/b","state_dir":"/s","providers":{"x":{"type":"gitlab","token_file":"/t"}}}`},
-		{"gitea without base", `{"bearer_token_file":"/b","state_dir":"/s","providers":{"x":{"type":"gitea","token_file":"/t"}}}`},
-		{"bad provider name", `{"bearer_token_file":"/b","state_dir":"/s","providers":{"GitHub":{"type":"github","token_file":"/t"}}}`},
-		{"timeout too low", `{"bearer_token_file":"/b","state_dir":"/s","approval_timeout_sec":30,"providers":{"github":{"type":"github","token_file":"/t"}}}`},
-		{"discord token only", minimalJSON(`,"discord":{"token_file":"/run/secrets/discord"}`)},
-		{"discord channel only", minimalJSON(`,"discord":{"channel_id":"123456789012345678"}`)},
-		{"discord non-numeric channel", minimalJSON(`,"discord":{"token_file":"/run/secrets/discord","channel_id":"general"}`)},
-		{"discord bad user", minimalJSON(`,"discord":{"token_file":"/run/secrets/discord","channel_id":"123456789012345678","allowed_user_ids":["abc"]}`)},
-		{"discord users without discord", minimalJSON(`,"discord":{"allowed_user_ids":["123456789012345678"]}`)},
-		{"bad repo", minimalJSON(`,"x":{"type":"github","token_file":"/t","allowed_repos":["bad"]}`)},
+		{
+			name: "gitea root adds api path",
+			remote: `  gitea:
+    name: Gitea
+    url: https://gitea.example.test/
+    token: t
+    type: gitea`,
+			wantURL: "https://gitea.example.test/api/v1",
+		},
+		{
+			name: "gitea explicit api path preserved",
+			remote: `  gitea:
+    url: https://gitea.example.test/custom/api/v1/
+    token: t
+    type: gitea`,
+			wantURL: "https://gitea.example.test/custom/api/v1",
+		},
+		{
+			name: "github enterprise adds v3",
+			remote: `  github:
+    url: https://ghe.example.test
+    token: t
+    type: github`,
+			wantURL: "https://ghe.example.test/api/v3",
+		},
+		{
+			name: "github default url",
+			remote: `  github:
+    token: t
+    type: github`,
+			wantURL: "https://api.github.com",
+		},
+		{
+			name: "github explicit api host",
+			remote: `  github:
+    url: https://api.github.com/
+    token: t
+    type: github`,
+			wantURL: "https://api.github.com",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := Parse([]byte(tc.json)); err == nil {
-				t.Fatal("expected error")
+			yaml := fmt.Sprintf(`
+state_dir: /var/lib/ghetc
+web:
+  username: admin
+  password_hash: %q
+remote:
+%s
+`, hash, tc.remote)
+			cfg, err := Parse([]byte(yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range cfg.Remote {
+				if p.BaseURL != tc.wantURL {
+					t.Fatalf("BaseURL = %q, want %q", p.BaseURL, tc.wantURL)
+				}
+				if p.Name == "" {
+					t.Fatalf("default display name missing: %+v", p)
+				}
 			}
 		})
 	}
 }
 
-func TestReadBearerToken(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, content string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
+func TestParseRejectsInvalidConfig(t *testing.T) {
+	hash := testPasswordHash(t)
+	valid := baseYAML(hash, "")
+	cases := []struct {
+		name string
+		yaml string
+	}{
+		{"unknown field", valid + "extra: 1\n"},
+		{"unknown remote field", valid + "  extra: 1\n"},
+		{"multiple documents", valid + "---\nlisten_addr: \":8081\"\n"},
+		{"no remote", strings.Replace(valid, "remote:", "other:", 1)},
+		{"empty remote", fmt.Sprintf("state_dir: /s\nweb:\n  username: admin\n  password_hash: %q\nremote: {}\n", hash)},
+		{"relative state", strings.Replace(valid, `state_dir: "/var/lib/ghetc"`, `state_dir: "state"`, 1)},
+		{"missing web username", strings.Replace(valid, "username: admin", "username: \"\"", 1)},
+		{"missing web password hash", strings.Replace(valid, fmt.Sprintf("password_hash: %q", hash), `password_hash: ""`, 1)},
+		{"plaintext web password", strings.Replace(valid, fmt.Sprintf("password_hash: %q", hash), `password_hash: "plaintext"`, 1)},
+		{"bad type", strings.Replace(valid, "type: github", "type: gitlab", 1)},
+		{"gitea without url", valid + "  gitea:\n    token: t\n    type: gitea\n"},
+		{"bad provider name", strings.Replace(valid, "  github:", "  GitHub:", 1)},
+		{"missing provider token", strings.Replace(valid, "    token: ghp_test\n", "", 1)},
+		{"bad provider url", strings.Replace(valid, "https://github.com", "https://user@github.com", 1)},
+		{"timeout too low", valid + "approval_timeout_sec: 30\n"},
+		{"discord token only", valid + "discord:\n  token: t\n"},
+		{"discord channel only", valid + "discord:\n  channel_id: 123\n"},
+		{"discord non-numeric channel", valid + "discord:\n  token: t\n  channel_id: general\n"},
+		{"discord bad user", valid + "discord:\n  token: t\n  channel_id: 123\n  allowed_user_ids: [abc]\n"},
+		{"discord duplicate user", valid + "discord:\n  token: t\n  channel_id: 123\n  allowed_user_ids: [123, 123]\n"},
+		{"discord users without discord", valid + "discord:\n  allowed_user_ids: [123]\n"},
+		{"bad repo", valid + "    allowed_repos: [bad]\n"},
 	}
-	token := strings.Repeat("a", MinBearerTokenLength)
-	got, err := ReadBearerToken(write("ok", token+"\n"))
-	if err != nil || got != token {
-		t.Fatalf("token = %q, err = %v", got, err)
-	}
-	if _, err := ReadBearerToken(write("short", "short\n")); err == nil {
-		t.Fatal("short token accepted")
-	}
-	if _, err := ReadBearerToken(write("space", token+" extra")); err == nil {
-		t.Fatal("token with whitespace accepted")
-	}
-	if _, err := ReadBearerToken(filepath.Join(dir, "missing")); err == nil {
-		t.Fatal("missing token file accepted")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse([]byte(tc.yaml)); err == nil {
+				t.Fatal("expected error")
+			}
+		})
 	}
 }

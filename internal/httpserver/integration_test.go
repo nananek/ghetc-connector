@@ -22,9 +22,8 @@ import (
 	"github.com/nananek/ghetc-connector/internal/forge"
 	"github.com/nananek/ghetc-connector/internal/httpserver"
 	"github.com/nananek/ghetc-connector/internal/mcpserver"
+	"github.com/nananek/ghetc-connector/internal/mcptoken"
 )
-
-const testBearer = "test-bearer-token-0123456789abcdef"
 
 type authTransport struct {
 	token string
@@ -186,7 +185,15 @@ func TestMCPHTTPApprovalIntegration(t *testing.T) {
 
 	svc := mcpserver.New(registry, queue, auditLog, true, log.New(io.Discard, "", 0))
 	mcpServer := svc.NewServer("test")
-	handler := httpserver.New(mcpServer, testBearer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Second)
+	tokenStore, err := mcptoken.Open(filepath.Join(t.TempDir(), "mcp_tokens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testBearer, _, err := tokenStore.Issue("integration test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpserver.New(mcpServer, tokenStore, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Second)
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
 
@@ -387,7 +394,15 @@ func TestMCPToolsOmittedWhenApprovalDisabled(t *testing.T) {
 	registry, _ := forge.NewRegistry([]forge.Provider{provider})
 	svc := mcpserver.New(registry, nil, nil, false, log.New(io.Discard, "", 0))
 	server := svc.NewServer("test")
-	handler := httpserver.New(server, testBearer, nil, time.Second)
+	tokenStore, err := mcptoken.Open(filepath.Join(t.TempDir(), "mcp_tokens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testBearer, _, err := tokenStore.Issue("integration test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpserver.New(server, tokenStore, nil, nil, time.Second)
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
