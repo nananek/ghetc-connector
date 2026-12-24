@@ -1,0 +1,11 @@
+.git
+.tmp
+.env
+*.env
+config/config.json
+secrets/*
+!secrets/.gitkeep
+state
+docs
+README.md
+compose.yaml
