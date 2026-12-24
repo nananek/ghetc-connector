@@ -89,6 +89,10 @@ func (s *Service) updateIssue(ctx context.Context, in UpdateIssueInput) (IssueOu
 	}
 	update := forge.IssueUpdate{}
 	fields := []approval.Field{{Name: "対象", Value: fmt.Sprintf("#%d", in.Number)}}
+	fields, err = appendIssueTarget(ctx, p, in.Repo, in.Number, fields)
+	if err != nil {
+		return IssueOutput{}, err
+	}
 	if in.Title != nil {
 		v, err := normalizeTitle("title", *in.Title)
 		if err != nil {
@@ -160,10 +164,12 @@ func (s *Service) addComment(ctx context.Context, in AddCommentInput) (CommentOu
 	if err != nil {
 		return CommentOutput{}, err
 	}
-	fields := []approval.Field{
-		{Name: "対象", Value: fmt.Sprintf("#%d", in.Number)},
-		{Name: "本文", Value: body},
+	fields := []approval.Field{{Name: "対象", Value: fmt.Sprintf("#%d", in.Number)}}
+	fields, err = appendIssueTarget(ctx, p, in.Repo, in.Number, fields)
+	if err != nil {
+		return CommentOutput{}, err
 	}
+	fields = append(fields, approval.Field{Name: "本文", Value: body})
 	return runApproved(ctx, s, mutationSpec{
 		action: "comment.create", actionLabel: "コメントを投稿", provider: in.Provider, repository: in.Repo, fields: fields,
 	}, func(ctx context.Context) (CommentOutput, error) {
@@ -244,11 +250,15 @@ func (s *Service) submitPullRequestReview(ctx context.Context, in SubmitPullRequ
 	if err != nil {
 		return ReviewOutput{}, err
 	}
-	fields := []approval.Field{
-		{Name: "対象", Value: fmt.Sprintf("PR #%d", in.Number)},
-		{Name: "判定", Value: eventLabel},
-		{Name: "本文", Value: displayText(body)},
+	fields := []approval.Field{{Name: "対象", Value: fmt.Sprintf("PR #%d", in.Number)}}
+	fields, err = appendPullRequestTarget(ctx, p, in.Repo, in.Number, fields)
+	if err != nil {
+		return ReviewOutput{}, err
 	}
+	fields = append(fields,
+		approval.Field{Name: "判定", Value: eventLabel},
+		approval.Field{Name: "本文", Value: displayText(body)},
+	)
 	if commitID != "" {
 		fields = append(fields, approval.Field{Name: "対象コミット", Value: commitID})
 	}
@@ -289,10 +299,12 @@ func (s *Service) mergePullRequest(ctx context.Context, in MergePullRequestInput
 	if err != nil {
 		return MergeOutput{}, err
 	}
-	fields := []approval.Field{
-		{Name: "対象", Value: fmt.Sprintf("PR #%d", in.Number)},
-		{Name: "マージ方法", Value: method},
+	fields := []approval.Field{{Name: "対象", Value: fmt.Sprintf("PR #%d", in.Number)}}
+	fields, err = appendPullRequestTarget(ctx, p, in.Repo, in.Number, fields)
+	if err != nil {
+		return MergeOutput{}, err
 	}
+	fields = append(fields, approval.Field{Name: "マージ方法", Value: method})
 	if title != "" {
 		fields = append(fields, approval.Field{Name: "コミットタイトル", Value: title})
 	}

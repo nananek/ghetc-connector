@@ -72,6 +72,8 @@ func newFakeForge(t *testing.T) (*httptest.Server, *forgeRecorder) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /repos/o/r/issues":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"number": 1, "title": "existing issue", "state": "open", "user": map[string]any{"login": "alice"}, "html_url": "https://forge/o/r/issues/1"}})
+		case "GET /repos/o/r/issues/1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 1, "title": "existing issue", "state": "open", "user": map[string]any{"login": "alice"}, "html_url": "https://forge/o/r/issues/1"})
 		case "POST /repos/o/r/issues":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)

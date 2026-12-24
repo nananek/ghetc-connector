@@ -64,6 +64,8 @@ func newFakeForge(t *testing.T) (*httptest.Server, *fakeForge) {
 			_, _ = io.WriteString(w, `{"id":1,"full_name":"o/r","name":"r","owner":{"login":"o"},"default_branch":"main","html_url":"https://forge/o/r"}`)
 		case "GET /repos/o/r/issues":
 			_, _ = io.WriteString(w, `[{"number":1,"title":"existing issue","state":"open","user":{"login":"alice"},"html_url":"https://forge/o/r/issues/1"}]`)
+		case "GET /repos/o/r/issues/1":
+			_, _ = io.WriteString(w, `{"number":1,"title":"existing issue","state":"open","user":{"login":"alice"},"html_url":"https://forge/o/r/issues/1"}`)
 		case "POST /repos/o/r/issues":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -455,6 +457,12 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 		"provider": "github", "repo": "o/r", "number": 1, "body": "should not be posted",
 	})
 	id, csrf = waitApproval(t, web, target.baseURL, "コメントを投稿")
+	_, approvalPage := getPage(t, web, target.baseURL+"/approvals")
+	for _, want := range []string{"Issue タイトル", "existing issue", "Issue リンク", "https://forge/o/r/issues/1"} {
+		if !strings.Contains(approvalPage, want) {
+			t.Fatalf("approval card missing target context %q", want)
+		}
+	}
 	decideApproval(t, web, target.baseURL, id, csrf, "deny", "", "拒否")
 	result = waitToolResult(t, deniedCh)
 	if result.err != nil {
