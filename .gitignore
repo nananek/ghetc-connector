@@ -1,0 +1,8 @@
+# secrets and local deployment state
+.env
+secrets/*
+!secrets/.gitkeep
+config/config.json
+state/
+.tmp/
+*.out
