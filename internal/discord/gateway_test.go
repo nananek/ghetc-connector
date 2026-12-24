@@ -269,6 +269,27 @@ func waitCh[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
+// waitMessagePublished blocks until the service has stored the message ID
+// returned by CreateMessage. Sending an interaction before that point races
+// with publish and the request is rejected as foreign.
+func waitMessagePublished(t *testing.T, svc *Service, id string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		svc.mu.Lock()
+		st := svc.states[id]
+		ready := st != nil && st.messageID != ""
+		svc.mu.Unlock()
+		if ready {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("message for request %s was not published", id)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func callbackType(t *testing.T, raw []byte) int {
 	t.Helper()
 	var v struct {
@@ -314,6 +335,7 @@ func TestDiscordBotApprovalAndModalFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	created := waitCh(t, fake.created)
+	waitMessagePublished(t, svc, approved.ID)
 	if len(created.Embeds) != 1 || len(created.Components) != 1 || len(created.Components[0].Components) != 3 {
 		t.Fatalf("created card = %+v", created)
 	}
@@ -347,6 +369,7 @@ func TestDiscordBotApprovalAndModalFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = waitCh(t, fake.created)
+	waitMessagePublished(t, svc, question.ID)
 	fake.sendEvent("INTERACTION_CREATE", interactionPayload(3, customID("question", question.ID), question.ID, nil))
 	if cb := waitCh(t, fake.callback); callbackType(t, cb) != ResponseModal {
 		t.Fatalf("question callback = %s", cb)
