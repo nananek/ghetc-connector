@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/nananek/ghetc-connector/internal/httpclient"
 )
 
 const (
@@ -107,7 +109,8 @@ func NewClient(baseURL, token string) (*Client, error) {
 		baseURL: base,
 		token:   token,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout:   30 * time.Second,
+			Transport: httpclient.Shared(),
 		},
 	}, nil
 }
@@ -135,7 +138,7 @@ func (c *Client) request(ctx context.Context, op, method, path string, body any,
 	if auth {
 		req.Header.Set("Authorization", "Bot "+c.token)
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpclient.DoWithRetry(c.httpClient, req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
