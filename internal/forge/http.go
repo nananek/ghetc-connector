@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/nananek/ghetc-connector/internal/httpclient"
 )
 
 const (
@@ -75,7 +77,7 @@ func newAPIClient(cfg ClientConfig) (*apiClient, error) {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 60 * time.Second}
+		hc = &http.Client{Timeout: 60 * time.Second, Transport: httpclient.Shared()}
 	}
 	return &apiClient{
 		name:         cfg.Name,
@@ -191,7 +193,7 @@ func (c *apiClient) do(ctx context.Context, method, path string, query url.Value
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpclient.DoWithRetry(c.httpClient, req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
@@ -267,7 +269,7 @@ func (c *apiClient) doRaw(ctx context.Context, path string, query url.Values) ([
 		return nil, "", err
 	}
 	req.Header.Set("Accept", "*/*")
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpclient.DoWithRetry(c.httpClient, req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
