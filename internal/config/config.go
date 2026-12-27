@@ -32,6 +32,7 @@ const (
 
 type Config struct {
 	ListenAddr         string                    `yaml:"listen_addr"`
+	PublicURL          string                    `yaml:"public_url"`
 	StateDir           string                    `yaml:"state_dir"`
 	ApprovalTimeoutSec int                       `yaml:"approval_timeout_sec"`
 	MaxPending         int                       `yaml:"max_pending"`
@@ -142,6 +143,11 @@ func (c *Config) Validate() error {
 	if !strings.Contains(c.ListenAddr, ":") {
 		return fmt.Errorf("listen_addr must be host:port or :port")
 	}
+	publicURL, err := normalizePublicURL(c.PublicURL)
+	if err != nil {
+		return err
+	}
+	c.PublicURL = publicURL
 	if c.StateDir == "" || !filepath.IsAbs(c.StateDir) {
 		return fmt.Errorf("state_dir must be an absolute path")
 	}
@@ -264,6 +270,21 @@ func (d *DiscordConfig) validate() error {
 		seen[id] = struct{}{}
 	}
 	return nil
+}
+
+func normalizePublicURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || strings.Contains(raw, "#") {
+		return "", fmt.Errorf("public_url must be an http(s) URL without userinfo, query, or fragment")
+	}
+	u.RawPath = ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 func normalizeToken(field, value string, minLen int) (string, error) {

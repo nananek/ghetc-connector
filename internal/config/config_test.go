@@ -49,6 +49,9 @@ func TestParseDefaultsAndValidation(t *testing.T) {
 	if cfg.Discord.BaseURL != DefaultDiscordBaseURL || cfg.Discord.Enabled() {
 		t.Fatalf("discord defaults = %+v", cfg.Discord)
 	}
+	if cfg.PublicURL != "" {
+		t.Fatalf("public_url default = %q, want empty", cfg.PublicURL)
+	}
 
 	withDiscord := baseYAML(testPasswordHash(t), `
 discord:
@@ -69,6 +72,54 @@ discord:
 	}
 	if len(cfg.Discord.AllowedUserIDs) != 2 || cfg.Discord.AllowedUserIDs[0].String() != "123456789012345678" {
 		t.Fatalf("allowed users = %+v", cfg.Discord.AllowedUserIDs)
+	}
+}
+
+func TestParsePublicURL(t *testing.T) {
+	hash := testPasswordHash(t)
+	valid := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"https without trailing slash", "https://ghetc.tail2c8c7.ts.net", "https://ghetc.tail2c8c7.ts.net"},
+		{"https trailing slash normalized", "https://ghetc.tail2c8c7.ts.net/", "https://ghetc.tail2c8c7.ts.net"},
+		{"http allowed", "http://ghetc.example.test", "http://ghetc.example.test"},
+		{"path preserved and trailing slash normalized", "https://ghetc.example.test/ghetc/", "https://ghetc.example.test/ghetc"},
+		{"trimmed whitespace", "  https://ghetc.example.test/  ", "https://ghetc.example.test"},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse([]byte(baseYAML(hash, fmt.Sprintf("public_url: %q\n", tc.input))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.PublicURL != tc.want {
+				t.Fatalf("PublicURL = %q, want %q", cfg.PublicURL, tc.want)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name string
+		raw  string
+	}{
+		{"relative URL", "ghetc.example.test"},
+		{"missing scheme", "//ghetc.example.test"},
+		{"unsupported scheme", "ftp://ghetc.example.test"},
+		{"missing host", "https:///ghetc"},
+		{"userinfo", "https://user:pass@ghetc.example.test"},
+		{"query", "https://ghetc.example.test/?a=1"},
+		{"empty query", "https://ghetc.example.test/?"},
+		{"fragment", "https://ghetc.example.test/#section"},
+		{"empty fragment", "https://ghetc.example.test/#"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse([]byte(baseYAML(hash, fmt.Sprintf("public_url: %q\n", tc.raw)))); err == nil {
+				t.Fatal("expected error")
+			}
+		})
 	}
 }
 

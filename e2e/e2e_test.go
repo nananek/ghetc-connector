@@ -149,7 +149,7 @@ type runningTarget struct {
 	transport http.RoundTripper
 }
 
-func startTarget(t *testing.T, forgeURL string) *runningTarget {
+func startTarget(t *testing.T, forgeURL string, publicURLs ...string) *runningTarget {
 	t.Helper()
 	bin := connectorBinary(t)
 	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)
@@ -160,8 +160,12 @@ func startTarget(t *testing.T, forgeURL string) *runningTarget {
 	configDir := t.TempDir()
 	stateDir := filepath.Join(configDir, "state")
 	configPath := filepath.Join(configDir, "config.yml")
+	publicURLLine := ""
+	if len(publicURLs) > 0 && publicURLs[0] != "" {
+		publicURLLine = fmt.Sprintf("public_url: %q\n", publicURLs[0])
+	}
 	config := fmt.Sprintf(`listen_addr: "127.0.0.1:%d"
-state_dir: %q
+%sstate_dir: %q
 approval_timeout_sec: 120
 max_pending: 8
 web:
@@ -175,7 +179,7 @@ remote:
     type: github
     allowed_repos:
       - o/r
-`, port, stateDir, testUser, string(hash), forgeURL+"/api/v3")
+`, port, publicURLLine, stateDir, testUser, string(hash), forgeURL+"/api/v3")
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -311,11 +315,18 @@ func issueMCPToken(t *testing.T, client *http.Client, baseURL, name string) stri
 	return extract(t, tokenPattern, body, "issued token")
 }
 
-func connectMCP(t *testing.T, target *runningTarget, token string) (*mcp.ClientSession, context.Context) {
+func connectMCP(t *testing.T, target *runningTarget, token string, hosts ...string) (*mcp.ClientSession, context.Context) {
 	t.Helper()
+	host := ""
+	if len(hosts) > 0 {
+		host = hosts[0]
+	}
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		clone := r.Clone(r.Context())
 		clone.Header.Set("Authorization", "Bearer "+token)
+		if host != "" {
+			clone.Host = host
+		}
 		return target.transport.RoundTrip(clone)
 	})
 	mcpHTTP := &http.Client{Transport: transport, Timeout: 30 * time.Second}
@@ -528,6 +539,31 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked token status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestEndToEndPublicURLGitRemote(t *testing.T) {
+	forge, _ := newFakeForge(t)
+	target := startTarget(t, forge.URL, "https://ghetc.tail2c8c7.ts.net/")
+	web := loginWeb(t, target)
+	token := issueMCPToken(t, web, target.baseURL, "public-url-client")
+	session, ctx := connectMCP(t, target, token, "localhost")
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_git_remote_url", Arguments: map[string]any{"provider": "github", "repo": "o/r"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("get_git_remote_url = %s", callToolText(t, res))
+	}
+	wantRemoteURL := "https://ghetc.tail2c8c7.ts.net/git/github/o/r.git"
+	if text := callToolText(t, res); !strings.Contains(text, wantRemoteURL) {
+		t.Fatalf("get_git_remote_url = %s, want %s", text, wantRemoteURL)
+	}
+	if text := callToolText(t, res); strings.Contains(text, "localhost") {
+		t.Fatalf("get_git_remote_url = %s, unexpected request host", text)
 	}
 }
 
