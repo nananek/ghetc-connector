@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"unicode"
 
@@ -41,6 +42,8 @@ func (s *Service) registerReadTools(server *mcp.Server) {
 		s.listRepositories)
 	addRead(server, "get_repository", "Get repository",
 		"Read-only; no approval required. Get metadata for one repository.", s.getRepository)
+	addRead(server, "get_git_remote_url", "Get git remote URL",
+		"Read-only; no approval required. Return the Git smart HTTP proxy URL for a repository, derived from the current request host. Authenticate with the MCP Bearer token or Basic auth using the MCP token as the password.", s.getGitRemoteURL)
 	addRead(server, "list_issues", "List issues",
 		"Read-only; no approval required. List issues in a repository, excluding pull requests. Filter by open/closed/all state and comma-separated label names.", s.listIssues)
 	addRead(server, "get_issue", "Get issue",
@@ -103,6 +106,33 @@ func (s *Service) getRepository(ctx context.Context, in RepoInput) (RepositoryOu
 		return RepositoryOutput{}, err
 	}
 	return RepositoryOutput{Repository: repo}, nil
+}
+
+func (s *Service) getGitRemoteURL(ctx context.Context, in RepoInput) (GitRemoteURLOutput, error) {
+	if _, err := s.providerRepo(in.Provider, in.Repo); err != nil {
+		return GitRemoteURLOutput{}, err
+	}
+	headers := requestHeaders(ctx)
+	if headers == nil {
+		return GitRemoteURLOutput{}, fmt.Errorf("request host is unavailable")
+	}
+	host := strings.TrimSpace(headers.Get("X-Ghetc-Request-Host"))
+	if host == "" {
+		host = strings.TrimSpace(headers.Get("Host"))
+	}
+	if host == "" || strings.ContainsAny(host, "/\\@?# \t\r\n") {
+		return GitRemoteURLOutput{}, fmt.Errorf("request host is unavailable")
+	}
+	proto := strings.ToLower(strings.TrimSpace(headers.Get("X-Ghetc-Request-Proto")))
+	if proto != "http" && proto != "https" {
+		proto = "https"
+	}
+	if _, err := url.Parse(proto + "://" + host); err != nil {
+		return GitRemoteURLOutput{}, fmt.Errorf("invalid request host")
+	}
+	owner, name, _ := strings.Cut(in.Repo, "/")
+	remoteURL := proto + "://" + host + "/git/" + url.PathEscape(in.Provider) + "/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + ".git"
+	return GitRemoteURLOutput{URL: remoteURL}, nil
 }
 
 func (s *Service) listIssues(ctx context.Context, in ListIssuesInput) (ListIssuesOutput, error) {

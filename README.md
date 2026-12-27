@@ -5,6 +5,7 @@ GitHub と Gitea の操作を MCP ツールとして AI エージェントに公
 ## 主な機能
 
 - GitHub REST API と Gitea API を共通の MCP ツールとして提供します。複数のプロバイダーを名前付きで設定できます。
+- Git スマート HTTP プロキシを提供します。MCP トークンで認証して clone / fetch / push でき、読み取りは自由、push は承認必須です。
 - 設定ファイル `config.yml` にプロバイダー・Discord・Web の設定とトークンをまとめて書きます。個別のシークレットファイルは使いません。
 - Web コンソールはユーザー名とパスワードでログインします。パスワードは bcrypt のハッシュだけを保存し、平文は保存しません。
 - Web コンソールから MCP 用の Bearer トークンを発行・失効できます。発行したトークンの値は一度だけ表示し、サーバーには SHA-256 ハッシュだけを保存します。
@@ -26,6 +27,7 @@ tailscale サイドカー (tailscale serve)
 ghetc-connector :8080
       ├── /healthz   ヘルスチェック (認証なし)
       ├── /mcp       MCP Streamable HTTP (Bearer トークン)
+      ├── /git/...   Git スマート HTTP プロキシ (MCP トークン)
       ├── /login     ログイン画面
       ├── /          MCP トークンの発行・失効
       ├── /approvals 承認コンソール
@@ -206,6 +208,7 @@ Web コンソールで発行したトークンを使い、MCP クライアント
 | --- | --- |
 | `list_repositories` | トークンで参照できるリポジトリを一覧表示します。部分一致フィルターとページングに対応します。`provider` を省略すると全プロバイダーを検索します |
 | `get_repository` | 1 つのリポジトリのメタデータを取得します |
+| `get_git_remote_url` | プロキシ経由で clone / fetch / push するための Git URL(`https://<host>/git/<provider>/<owner>/<repo>.git`)を返します |
 | `list_issues` | Issue を一覧表示します。Pull Request は除外されます。state とラベルで絞り込めます |
 | `get_issue` | Issue の本文・ラベル・担当者・コメント数を取得します |
 | `list_issue_comments` | Issue または Pull Request のコメントを一覧表示します |
@@ -235,6 +238,37 @@ Web コンソールで発行したトークンを使い、MCP クライアント
 | `trigger_workflow` | `workflow_dispatch` でワークフローを実行します |
 | `rerun_workflow_run` | ワークフロー実行の全ジョブ、または失敗したジョブだけを再実行します |
 | `cancel_workflow_run` | 実行中のワークフローをキャンセルします |
+
+### Git スマート HTTP プロキシ
+
+`/git/{provider}/{owner}/{repo}.git/...` で Git のスマート HTTP プロトコル(v1 / v2)をプロバイダーの Git URL へ中継します。サーバー内で git コマンドは実行しません。
+
+- エンドポイント:
+  - `GET /git/{provider}/{owner}/{repo}.git/info/refs?service=git-upload-pack`
+  - `GET /git/{provider}/{owner}/{repo}.git/info/refs?service=git-receive-pack`
+  - `POST /git/{provider}/{owner}/{repo}.git/git-upload-pack`
+  - `POST /git/{provider}/{owner}/{repo}.git/git-receive-pack`
+- 認証: `/mcp` と同じ MCP トークンを使います。
+  - `Authorization: Bearer <MCP トークン>`
+  - Basic 認証(ユーザー名は任意、パスワード欄に MCP トークン)
+  - 無効なトークンは 401 を返します。`allowed_repos` の検査も行います。
+- 読み取り: `info/refs` の広告と `git-upload-pack` は承認なしで中継します。
+- 書き込み: `POST git-receive-pack` は承認必須です。pkt-line の ref 更新コマンドを解析し、対象 ref と更新内容を承認画面に表示します。承認されるまでリクエスト本文を転送せず、拒否・質問・期限切れ・キャンセル時は理由を返して転送しません。デフォルトブランチへの直接 push・削除は既存の branchpolicy により承認前に拒否します。
+- 上限: `git-receive-pack` のリクエスト本文は 16 MiB までです。超過時は 413 を返します。
+- 上流認証: 設定のプロバイダートークンをサーバー側で付与し、クライアントの `Authorization` は上流へ転送しません。トークンはログ・エラー・監査ログ・URL に含めません。
+
+Git からの利用例:
+
+```sh
+# Bearer ヘッダーで認証する
+git -c http.extraHeader="Authorization: Bearer <MCP トークン>" \
+  clone https://<ghetc-host>/git/github/<owner>/<repo>.git
+
+# Basic 認証(Basic のパスワード欄に MCP トークン、ユーザー名は任意)
+git clone https://git:<MCP トークン>@<ghetc-host>/git/github/<owner>/<repo>.git
+```
+
+push は `git push` を実行すると承認待ちになり、Discord または Web の承認コンソールで承認されると上流へ転送されます。`get_git_remote_url` ツールで同じプロキシ URL を取得できます。トークンを URL に含めると `.git/config` に残るため、必要に応じて credential helper や `http.extraHeader` を使ってください。
 
 ### 承認の流れ
 
@@ -280,10 +314,10 @@ ghetc-connector version
 
 ## セキュリティ上の前提
 
-- `/mcp` は Web コンソールで発行した Bearer トークンを必須とし、保存した SHA-256 ハッシュと照合します。`/healthz` は認証なしで応答します。
+- `/mcp` と `/git` は Web コンソールで発行した MCP トークンを必須とし、保存した SHA-256 ハッシュと照合します。`/healthz` は認証なしで応答します。`/git` は Bearer と Basic(パスワード欄にトークン)の両方を受け付けます。
 - Web コンソールの全画面と操作はログイン必須です。ログイン試行とフォーム送信に CSRF 対策を行い、セッション Cookie は `HttpOnly`・`Secure`・`SameSite=Lax` です。
 - Web のログインパスワードは bcrypt ハッシュだけを設定ファイルに書き、平文は保存しません。MCP トークンもハッシュだけを保存し、平文は発行時に一度だけ表示します。
-- プロバイダーの `allowed_repos` は、一覧取得とすべての操作の両方で検査します。
+- プロバイダーの `allowed_repos` は、一覧取得・すべての操作・`/git` プロキシの両方で検査します。
 - デフォルトブランチへの直接 push・削除・force-push は承認依頼を作る前に拒否します。Pull Request のマージ、タグ、リリースは対象外です。
 - `discord.allowed_user_ids` が空のとき、`channel_id` のチャンネルで操作できるユーザーを制限しません。承認者を限定する場合は設定してください。
 - `config.yml` にはプロバイダーのトークンと Discord のトークンが入ります。リポジトリにはコミットせず、ホスト側のファイル権限で保護してください。

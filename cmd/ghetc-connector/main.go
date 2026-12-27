@@ -24,6 +24,7 @@ import (
 	"github.com/nananek/ghetc-connector/internal/config"
 	"github.com/nananek/ghetc-connector/internal/discord"
 	"github.com/nananek/ghetc-connector/internal/forge"
+	"github.com/nananek/ghetc-connector/internal/gitproxy"
 	"github.com/nananek/ghetc-connector/internal/httpserver"
 	"github.com/nananek/ghetc-connector/internal/mcpserver"
 	"github.com/nananek/ghetc-connector/internal/mcptoken"
@@ -232,7 +233,14 @@ func runServe(args []string) error {
 
 	svc := mcpserver.New(registry, queue, auditLog, true, logger)
 	mcpServer := svc.NewServer(version)
-	handler := httpserver.New(mcpServer, tokenStore, webSvc, slogger, 15*time.Second)
+	gitProxy := gitproxy.New(gitproxy.Config{
+		Registry: registry,
+		Tokens:   tokenStore,
+		Queue:    queue,
+		Audit:    auditLog,
+		Logger:   slogger,
+	})
+	handler := httpserver.New(mcpServer, tokenStore, webSvc, slogger, 15*time.Second, httpserver.WithGitProxy(gitProxy))
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -288,7 +296,7 @@ func buildProviders(cfg *config.Config) ([]forge.Provider, error) {
 	for _, name := range names {
 		pc := cfg.Remote[name]
 		clientCfg := forge.ClientConfig{
-			Name: name, Label: pc.Name, Kind: pc.Type, BaseURL: pc.BaseURL, Token: pc.Token, AllowedRepos: pc.AllowedRepos,
+			Name: name, Label: pc.Name, Kind: pc.Type, URL: pc.URL, BaseURL: pc.BaseURL, Token: pc.Token, AllowedRepos: pc.AllowedRepos,
 		}
 		switch pc.Type {
 		case "github":

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/nananek/ghetc-connector/internal/config"
 )
 
 func runWithIO(t *testing.T, input string, fn func() error) (string, error) {
@@ -114,5 +116,35 @@ func TestVersionCommand(t *testing.T) {
 	}
 	if strings.TrimSpace(out) == "" {
 		t.Fatal("version printed nothing")
+	}
+}
+
+func TestBuildProvidersPassesURLForGitRemote(t *testing.T) {
+	cfg := &config.Config{Remote: map[string]config.ProviderConfig{
+		"github": {
+			Name: "GitHub", Type: "github", URL: "https://github.com", BaseURL: "https://api.github.com",
+			Token: "gh-token", AllowedRepos: []string{"o/r"},
+		},
+		"gitea": {
+			Name: "Gitea", Type: "gitea", URL: "https://gitea.example.test/api/v1", BaseURL: "https://gitea.example.test/api/v1",
+			Token: "gt-token", AllowedRepos: []string{"o/r"},
+		},
+	}}
+	providers, err := buildProviders(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"github": "https://github.com/o/r.git",
+		"gitea":  "https://gitea.example.test/o/r.git",
+	}
+	for _, p := range providers {
+		remote, err := p.GitRemote("o/r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if remote.URL != want[p.Name()] {
+			t.Errorf("%s git URL = %q, want %q", p.Name(), remote.URL, want[p.Name()])
+		}
 	}
 }

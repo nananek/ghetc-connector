@@ -23,6 +23,7 @@ type Provider interface {
 	Label() string
 	Type() string
 	CheckRepo(repo string) error
+	GitRemote(repo string) (GitRemote, error)
 
 	ListRepositories(ctx context.Context, opts ListOptions) ([]Repository, error)
 	GetRepository(ctx context.Context, repo string) (Repository, error)
@@ -54,6 +55,14 @@ type Provider interface {
 	TriggerWorkflow(ctx context.Context, repo, workflowID, ref string, inputs map[string]string) (WorkflowDispatch, error)
 	RerunWorkflowRun(ctx context.Context, repo string, runID int64, failedOnly bool) error
 	CancelWorkflowRun(ctx context.Context, repo string, runID int64) error
+}
+
+// GitRemote is the upstream repository URL and the server-side Authorization
+// header for git smart HTTP requests. AuthHeader contains credentials and
+// must never be logged or returned to clients.
+type GitRemote struct {
+	URL        string
+	AuthHeader string
 }
 
 type ListOptions struct {

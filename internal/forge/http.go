@@ -3,6 +3,7 @@ package forge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ type apiClient struct {
 	label        string
 	kind         string
 	baseURL      string
+	gitBaseURL   string
 	token        string
 	httpClient   *http.Client
 	allowedRepos map[string]struct{}
@@ -36,7 +38,8 @@ type ClientConfig struct {
 	Name         string
 	Label        string
 	Kind         string
-	BaseURL      string
+	URL          string // configured web URL used to derive git remote URLs
+	BaseURL      string // API base URL
 	Token        string
 	AllowedRepos []string
 	HTTPClient   *http.Client
@@ -75,6 +78,10 @@ func newAPIClient(cfg ClientConfig) (*apiClient, error) {
 		}
 		allowed[strings.ToLower(repo)] = struct{}{}
 	}
+	gitBase, err := deriveGitBaseURL(cfg.Kind, cfg.URL, cfg.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("provider %q: %w", cfg.Name, err)
+	}
 	hc := cfg.HTTPClient
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second, Transport: httpclient.Shared()}
@@ -84,6 +91,7 @@ func newAPIClient(cfg ClientConfig) (*apiClient, error) {
 		label:        cfg.Label,
 		kind:         cfg.Kind,
 		baseURL:      strings.TrimRight(u.String(), "/"),
+		gitBaseURL:   gitBase,
 		token:        cfg.Token,
 		httpClient:   hc,
 		allowedRepos: allowed,
@@ -110,6 +118,57 @@ func (c *apiClient) CheckRepo(repo string) error {
 		return fmt.Errorf("%w: %s", ErrNotAllowed, repo)
 	}
 	return nil
+}
+
+func (c *apiClient) GitRemote(repo string) (GitRemote, error) {
+	if err := c.CheckRepo(repo); err != nil {
+		return GitRemote{}, err
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	cloneURL := strings.TrimRight(c.gitBaseURL, "/") + "/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + ".git"
+	var authHeader string
+	switch c.kind {
+	case "github":
+		authHeader = "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+c.token))
+	case "gitea":
+		authHeader = "Basic " + base64.StdEncoding.EncodeToString([]byte(c.token+":"))
+	}
+	return GitRemote{URL: cloneURL, AuthHeader: authHeader}, nil
+}
+
+// deriveGitBaseURL converts the configured web URL into the base for git
+// smart HTTP URLs. API base paths such as /api/v3 and /api/v1 are stripped, and
+// api.github.com maps to github.com.
+func deriveGitBaseURL(kind, configuredURL, apiBaseURL string) (string, error) {
+	raw := strings.TrimSpace(configuredURL)
+	if raw == "" {
+		switch kind {
+		case "github":
+			raw = "https://github.com"
+		case "gitea":
+			raw = apiBaseURL
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("invalid git URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("git URL must not contain userinfo, query, or fragment")
+	}
+	switch kind {
+	case "github":
+		if strings.EqualFold(u.Host, "api.github.com") {
+			u.Host = "github.com"
+			u.Scheme = "https"
+		}
+		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/api/v3")
+	case "gitea":
+		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/api/v1")
+	}
+	u.RawPath = ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 func (c *apiClient) repoAllowed(repo string) bool {

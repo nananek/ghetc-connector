@@ -74,8 +74,8 @@ func addRead[In, Out any](server *mcp.Server, name, title, description string, f
 			ReadOnlyHint:  true,
 			OpenWorldHint: boolPtr(true),
 		},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		out, err := fn(ctx, in)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		out, err := fn(withRequestHeaders(ctx, req), in)
 		return nil, out, err
 	})
 }
@@ -90,8 +90,8 @@ func addMutation[In, Out any](server *mcp.Server, name, title, description strin
 			DestructiveHint: boolPtr(true),
 			OpenWorldHint:   boolPtr(true),
 		},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		out, err := fn(ctx, in)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		out, err := fn(withRequestHeaders(ctx, req), in)
 		return nil, out, err
 	})
 }
