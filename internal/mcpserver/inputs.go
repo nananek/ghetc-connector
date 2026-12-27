@@ -23,6 +23,13 @@ type ListIssuesInput struct {
 	Limit    int    `json:"limit,omitempty" jsonschema:"items per page, 1-100 (default 30)"`
 }
 
+type ForkRepositoryInput struct {
+	Provider     string `json:"provider" jsonschema:"configured provider name"`
+	Repo         string `json:"repo" jsonschema:"source repository in owner/name form"`
+	Name         string `json:"name,omitempty" jsonschema:"new repository name; omit to use the source repository name"`
+	Organization string `json:"organization,omitempty" jsonschema:"destination organization or user name; omit to fork under the authenticated user (required when allowed_repos is configured)"`
+}
+
 type IssueNumberInput struct {
 	Provider string `json:"provider" jsonschema:"configured provider name"`
 	Repo     string `json:"repo" jsonschema:"repository in owner/name form"`
@@ -184,6 +191,10 @@ type ListRepositoriesOutput struct {
 }
 
 type RepositoryOutput struct {
+	Repository forge.Repository `json:"repository"`
+}
+
+type ForkRepositoryOutput struct {
 	Repository forge.Repository `json:"repository"`
 }
 

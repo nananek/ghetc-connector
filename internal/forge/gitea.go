@@ -59,6 +59,25 @@ func (g *Gitea) GetRepository(ctx context.Context, repo string) (Repository, err
 	return mapGHRepo(g.Name(), raw), nil
 }
 
+func (g *Gitea) ForkRepository(ctx context.Context, repo string, in ForkCreate) (Repository, error) {
+	path, err := g.repoPath(repo, "forks")
+	if err != nil {
+		return Repository{}, err
+	}
+	body := map[string]any{}
+	if in.Name != "" {
+		body["name"] = in.Name
+	}
+	if in.Organization != "" {
+		body["organization"] = in.Organization
+	}
+	var raw ghRepo
+	if err := g.doJSON(ctx, http.MethodPost, path, nil, body, &raw); err != nil {
+		return Repository{}, err
+	}
+	return mapGHRepo(g.Name(), raw), nil
+}
+
 func (g *Gitea) ListIssues(ctx context.Context, repo string, opts IssueListOptions) ([]Issue, error) {
 	path, err := g.repoPath(repo, "issues")
 	if err != nil {

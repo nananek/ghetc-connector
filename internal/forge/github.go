@@ -101,6 +101,25 @@ func (g *GitHub) GetRepository(ctx context.Context, repo string) (Repository, er
 	return mapGHRepo(g.Name(), raw), nil
 }
 
+func (g *GitHub) ForkRepository(ctx context.Context, repo string, in ForkCreate) (Repository, error) {
+	path, err := g.repoPath(repo, "forks")
+	if err != nil {
+		return Repository{}, err
+	}
+	body := map[string]any{}
+	if in.Name != "" {
+		body["name"] = in.Name
+	}
+	if in.Organization != "" {
+		body["organization"] = in.Organization
+	}
+	var raw ghRepo
+	if err := g.doJSON(ctx, http.MethodPost, path, nil, body, &raw); err != nil {
+		return Repository{}, err
+	}
+	return mapGHRepo(g.Name(), raw), nil
+}
+
 type ghIssue struct {
 	Number      int64     `json:"number"`
 	Title       string    `json:"title"`

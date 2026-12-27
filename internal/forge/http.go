@@ -179,6 +179,8 @@ func (c *apiClient) repoAllowed(repo string) bool {
 	return ok
 }
 
+func (c *apiClient) reposRestricted() bool { return len(c.allowedRepos) > 0 }
+
 func (c *apiClient) repoPath(repo string, suffix ...string) (string, error) {
 	if err := c.CheckRepo(repo); err != nil {
 		return "", err
@@ -276,19 +278,66 @@ func (c *apiClient) do(ctx context.Context, method, path string, query url.Value
 
 func (c *apiClient) apiError(method, path string, status int, data []byte) error {
 	var payload struct {
-		Message string `json:"message"`
-		Error   string `json:"error"`
+		Message string            `json:"message"`
+		Error   string            `json:"error"`
+		Errors  []json.RawMessage `json:"errors"`
 	}
 	_ = json.Unmarshal(data, &payload)
 	msg := payload.Message
 	if msg == "" {
 		msg = payload.Error
 	}
+	details := errorDetails(payload.Errors)
+	if details != "" {
+		if msg == "" {
+			msg = details
+		} else {
+			msg += ": " + details
+		}
+	}
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
 	msg = sanitizeError(msg)
 	return &APIError{Provider: c.name, Method: method, Path: path, Status: status, Message: msg}
+}
+
+func errorDetails(raws []json.RawMessage) string {
+	parts := make([]string, 0, len(raws))
+	for _, raw := range raws {
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			if s = strings.TrimSpace(s); s != "" {
+				parts = append(parts, s)
+			}
+			continue
+		}
+		var obj struct {
+			Resource string `json:"resource"`
+			Field    string `json:"field"`
+			Code     string `json:"code"`
+			Message  string `json:"message"`
+		}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			continue
+		}
+		var pieces []string
+		if obj.Message != "" {
+			pieces = append(pieces, obj.Message)
+		} else if obj.Code != "" {
+			pieces = append(pieces, obj.Code)
+		}
+		if obj.Field != "" {
+			pieces = append(pieces, "field "+obj.Field)
+		}
+		if obj.Resource != "" {
+			pieces = append(pieces, "resource "+obj.Resource)
+		}
+		if len(pieces) > 0 {
+			parts = append(parts, strings.Join(pieces, ", "))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 func sanitizeError(s string) string {

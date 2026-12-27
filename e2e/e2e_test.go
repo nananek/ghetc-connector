@@ -35,6 +35,7 @@ type fakeForge struct {
 	mu       sync.Mutex
 	posts    []map[string]any
 	comments []map[string]any
+	forks    []map[string]any
 }
 
 func (f *fakeForge) postCount() int {
@@ -47,6 +48,12 @@ func (f *fakeForge) commentCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.comments)
+}
+
+func (f *fakeForge) forkCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.forks)
 }
 
 func newFakeForge(t *testing.T) (*httptest.Server, *fakeForge) {
@@ -85,6 +92,17 @@ func newFakeForge(t *testing.T) (*httptest.Server, *fakeForge) {
 			f.mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 77, "body": "comment", "html_url": "https://forge/o/r/issues/1#issuecomment-77"})
+		case "POST /repos/o/r/forks":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.mu.Lock()
+			f.forks = append(f.forks, body)
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 5, "full_name": "dest/forked", "name": "forked", "owner": map[string]any{"login": "dest"},
+				"fork": true, "default_branch": "main", "html_url": "https://forge/dest/forked",
+			})
 		default:
 			http.Error(w, fmt.Sprintf(`{"message":"unexpected %s %s"}`, r.Method, r.URL.Path), http.StatusNotFound)
 		}
@@ -179,6 +197,7 @@ remote:
     type: github
     allowed_repos:
       - o/r
+      - dest/forked
 `, port, publicURLLine, stateDir, testUser, string(hash), forgeURL+"/api/v3")
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -427,8 +446,8 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 25 {
-		t.Fatalf("tool count = %d, want 25", len(tools.Tools))
+	if len(tools.Tools) != 26 {
+		t.Fatalf("tool count = %d, want 26", len(tools.Tools))
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -514,6 +533,39 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 	}
 	if rec.postCount() != 1 {
 		t.Fatalf("forge post count after question = %d, want 1", rec.postCount())
+	}
+
+	// Fork repository: the approval card shows the source and destination, and
+	// the forge is only called after approval.
+	forkCh := startToolCall(ctx, session, "fork_repository", map[string]any{
+		"provider": "github", "repo": "o/r", "name": "forked", "organization": "dest",
+	})
+	id, csrf = waitApproval(t, web, target.baseURL, "リポジトリをフォーク")
+	_, forkPage := getPage(t, web, target.baseURL+"/approvals")
+	for _, want := range []string{"フォーク元リポジトリ", "o/r", "フォーク先 organization", "dest", "フォーク先 name", "forked"} {
+		if !strings.Contains(forkPage, want) {
+			t.Fatalf("fork approval card missing %q", want)
+		}
+	}
+	if rec.forkCount() != 0 {
+		t.Fatalf("forge fork count before approval = %d, want 0", rec.forkCount())
+	}
+	decideApproval(t, web, target.baseURL, id, csrf, "approve", "", "承認")
+	result = waitToolResult(t, forkCh)
+	if result.err != nil {
+		t.Fatalf("approved fork_repository RPC: %v", result.err)
+	}
+	if result.res.IsError || !strings.Contains(callToolText(t, result.res), "dest/forked") {
+		t.Fatalf("approved fork_repository = %+v / %s", result.res, callToolText(t, result.res))
+	}
+	if rec.forkCount() != 1 {
+		t.Fatalf("forge fork count = %d, want 1", rec.forkCount())
+	}
+	rec.mu.Lock()
+	forkBody := rec.forks[0]
+	rec.mu.Unlock()
+	if len(forkBody) != 2 || forkBody["name"] != "forked" || forkBody["organization"] != "dest" {
+		t.Fatalf("forge fork body = %#v", forkBody)
 	}
 
 	// Revoking the token must immediately stop MCP access.

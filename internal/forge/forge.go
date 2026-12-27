@@ -27,6 +27,7 @@ type Provider interface {
 
 	ListRepositories(ctx context.Context, opts ListOptions) ([]Repository, error)
 	GetRepository(ctx context.Context, repo string) (Repository, error)
+	ForkRepository(ctx context.Context, repo string, in ForkCreate) (Repository, error)
 
 	ListIssues(ctx context.Context, repo string, opts IssueListOptions) ([]Issue, error)
 	GetIssue(ctx context.Context, repo string, number int64) (Issue, error)
@@ -196,6 +197,13 @@ type PullCreate struct {
 	Head  string
 	Base  string
 	Draft bool
+}
+
+// ForkCreate is the optional destination for ForkRepository. Empty fields are
+// omitted from the request body so the provider applies its defaults.
+type ForkCreate struct {
+	Name         string
+	Organization string
 }
 
 type ReviewCreate struct {
@@ -413,6 +421,52 @@ func ValidateRepo(repo string) error {
 		return fmt.Errorf("invalid repo name: %w", err)
 	}
 	return nil
+}
+
+// ValidateRepoName checks a repository name accepted by the API clients.
+func ValidateRepoName(name string) error {
+	if err := validateSegment(name); err != nil {
+		return fmt.Errorf("invalid repository name: %w", err)
+	}
+	return nil
+}
+
+// ValidateOwnerName checks an owner, organization, or user name accepted by
+// the API clients.
+func ValidateOwnerName(name string) error {
+	if err := validateSegment(name); err != nil {
+		return fmt.Errorf("invalid owner name: %w", err)
+	}
+	return nil
+}
+
+// CheckForkDestination validates that a fork of repo may be created with the
+// optional name and organization before an approval request is created. The
+// source must always be allowed. When allowed_repos is configured, the
+// destination must also be on the allowlist; because the authenticated user is
+// not known before the API call, organization is required in that case.
+func CheckForkDestination(p Provider, repo, name, organization string) error {
+	if err := p.CheckRepo(repo); err != nil {
+		return err
+	}
+	_, sourceName, _ := strings.Cut(repo, "/")
+	targetName := name
+	if targetName == "" {
+		targetName = sourceName
+	}
+	if err := ValidateRepoName(targetName); err != nil {
+		return err
+	}
+	if organization == "" {
+		if restricted, ok := p.(interface{ reposRestricted() bool }); ok && restricted.reposRestricted() {
+			return fmt.Errorf("%w: organization is required when allowed_repos is configured so the fork destination can be checked", ErrNotAllowed)
+		}
+		return nil
+	}
+	if err := ValidateOwnerName(organization); err != nil {
+		return err
+	}
+	return p.CheckRepo(organization + "/" + targetName)
 }
 
 func validateSegment(s string) error {

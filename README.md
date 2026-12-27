@@ -236,9 +236,12 @@ Web コンソールで発行したトークンを使い、MCP クライアント
 | `create_pull_request` | Pull Request を作成します。Draft は GitHub でのみ使えます |
 | `submit_pull_request_review` | Pull Request のレビューを `approve`・`request_changes`・`comment` で投稿します |
 | `merge_pull_request` | Pull Request を `merge`・`squash`・`rebase` でマージします |
+| `fork_repository` | リポジトリを認証ユーザーまたは指定した organization へフォークします。`name` でフォーク先のリポジトリ名、`organization` でフォーク先の organization を指定できます |
 | `trigger_workflow` | `workflow_dispatch` でワークフローを実行します |
 | `rerun_workflow_run` | ワークフロー実行の全ジョブ、または失敗したジョブだけを再実行します |
 | `cancel_workflow_run` | 実行中のワークフローをキャンセルします |
+
+`fork_repository` はフォーク元の `owner/name` が `allowed_repos` に含まれている必要があります。`allowed_repos` を設定している場合はフォーク先も許可リストに含まれている必要があり、フォーク先を事前に検査できるよう `organization` の指定を必須とします。フォーク先は `<organization>/<name>` で、`name` を省略した場合はフォーク元と同じリポジトリ名になります。`allowed_repos` が空の場合は `organization` と `name` を省略でき、それぞれ認証ユーザー配下・フォーク元と同じ名前になります。承認画面にはフォーク元とフォーク先（organization と name）が表示されます。
 
 ### Git スマート HTTP プロキシ
 
@@ -318,7 +321,7 @@ ghetc-connector version
 - `/mcp` と `/git` は Web コンソールで発行した MCP トークンを必須とし、保存した SHA-256 ハッシュと照合します。`/healthz` は認証なしで応答します。`/git` は Bearer と Basic(パスワード欄にトークン)の両方を受け付けます。
 - Web コンソールの全画面と操作はログイン必須です。ログイン試行とフォーム送信に CSRF 対策を行い、セッション Cookie は `HttpOnly`・`Secure`・`SameSite=Lax` です。
 - Web のログインパスワードは bcrypt ハッシュだけを設定ファイルに書き、平文は保存しません。MCP トークンもハッシュだけを保存し、平文は発行時に一度だけ表示します。
-- プロバイダーの `allowed_repos` は、一覧取得・すべての操作・`/git` プロキシの両方で検査します。
+- プロバイダーの `allowed_repos` は、一覧取得・すべての操作・`/git` プロキシの両方で検査します。`fork_repository` ではフォーク元に加えてフォーク先も検査し、`allowed_repos` 設定時は `organization` の指定を必須にします。
 - デフォルトブランチへの直接 push・削除・force-push は承認依頼を作る前に拒否します。Pull Request のマージ、タグ、リリースは対象外です。
 - `discord.allowed_user_ids` が空のとき、`channel_id` のチャンネルで操作できるユーザーを制限しません。承認者を限定する場合は設定してください。
 - `config.yml` にはプロバイダーのトークンと Discord のトークンが入ります。リポジトリにはコミットせず、ホスト側のファイル権限で保護してください。

@@ -246,12 +246,12 @@ func TestMCPHTTPApprovalIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 25 {
+	if len(toolsRes.Tools) != 26 {
 		names := make([]string, 0, len(toolsRes.Tools))
 		for _, tool := range toolsRes.Tools {
 			names = append(names, tool.Name)
 		}
-		t.Fatalf("tool count = %d, want 25: %v", len(toolsRes.Tools), names)
+		t.Fatalf("tool count = %d, want 26: %v", len(toolsRes.Tools), names)
 	}
 	readTools := 0
 	for _, tool := range toolsRes.Tools {

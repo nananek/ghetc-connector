@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/nananek/ghetc-connector/internal/approval"
+	"github.com/nananek/ghetc-connector/internal/forge"
 )
 
 func utf16Units(s string) int {
@@ -189,6 +190,28 @@ func normalizeWorkflowInputs(inputs map[string]string) (map[string]string, strin
 		return nil, "", fmt.Errorf("encode workflow inputs: %w", err)
 	}
 	return normalized, string(data), nil
+}
+
+func normalizeRepoName(field, s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	if err := forge.ValidateRepoName(s); err != nil {
+		return "", fmt.Errorf("%s is invalid: %w", field, err)
+	}
+	return s, nil
+}
+
+func normalizeOwnerName(field, s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	if err := forge.ValidateOwnerName(s); err != nil {
+		return "", fmt.Errorf("%s is invalid: %w", field, err)
+	}
+	return s, nil
 }
 
 func validateApprovalFields(fields []approval.Field) error {

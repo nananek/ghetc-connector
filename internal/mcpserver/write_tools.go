@@ -26,6 +26,8 @@ func (s *Service) registerMutationTools(server *mcp.Server) {
 		"Submit a pull request review: approve, request_changes, or comment."+approvalNote, s.submitPullRequestReview)
 	addMutation(server, "merge_pull_request", "Merge pull request",
 		"Merge a pull request using merge, squash, or rebase."+approvalNote, s.mergePullRequest)
+	addMutation(server, "fork_repository", "Fork repository",
+		"Fork a repository into the authenticated user's account or the specified organization, optionally with a new repository name."+approvalNote, s.forkRepository)
 	addMutation(server, "trigger_workflow", "Trigger workflow",
 		"Trigger a workflow_dispatch run for a workflow on a ref, with optional inputs."+approvalNote, s.triggerWorkflow)
 	addMutation(server, "rerun_workflow_run", "Rerun workflow run",
@@ -399,5 +401,46 @@ func (s *Service) cancelWorkflowRun(ctx context.Context, in RunIDInput) (CancelW
 			return CancelWorkflowOutput{}, err
 		}
 		return CancelWorkflowOutput{Accepted: true, RunID: in.RunID}, nil
+	})
+}
+
+func (s *Service) forkRepository(ctx context.Context, in ForkRepositoryInput) (ForkRepositoryOutput, error) {
+	p, err := s.providerRepo(in.Provider, in.Repo)
+	if err != nil {
+		return ForkRepositoryOutput{}, err
+	}
+	name, err := normalizeRepoName("name", in.Name)
+	if err != nil {
+		return ForkRepositoryOutput{}, err
+	}
+	organization, err := normalizeOwnerName("organization", in.Organization)
+	if err != nil {
+		return ForkRepositoryOutput{}, err
+	}
+	if err := forge.CheckForkDestination(p, in.Repo, name, organization); err != nil {
+		return ForkRepositoryOutput{}, err
+	}
+	_, sourceName, _ := strings.Cut(in.Repo, "/")
+	targetOrganization := organization
+	if targetOrganization == "" {
+		targetOrganization = "認証ユーザー"
+	}
+	targetName := name
+	if targetName == "" {
+		targetName = sourceName
+	}
+	fields := []approval.Field{
+		{Name: "フォーク元リポジトリ", Value: in.Repo},
+		{Name: "フォーク先 organization", Value: targetOrganization},
+		{Name: "フォーク先 name", Value: targetName},
+	}
+	return runApproved(ctx, s, mutationSpec{
+		action: "repository.fork", actionLabel: "リポジトリをフォーク", provider: in.Provider, repository: in.Repo, fields: fields,
+	}, func(ctx context.Context) (ForkRepositoryOutput, error) {
+		repo, err := p.ForkRepository(ctx, in.Repo, forge.ForkCreate{Name: name, Organization: organization})
+		if err != nil {
+			return ForkRepositoryOutput{}, err
+		}
+		return ForkRepositoryOutput{Repository: repo}, nil
 	})
 }
