@@ -24,6 +24,7 @@ type Provider interface {
 	Type() string
 	CheckRepo(repo string) error
 	GitRemote(repo string) (GitRemote, error)
+	GetAuthenticatedUser(ctx context.Context) (string, error)
 
 	ListRepositories(ctx context.Context, opts ListOptions) ([]Repository, error)
 	GetRepository(ctx context.Context, repo string) (Repository, error)
@@ -440,14 +441,24 @@ func ValidateOwnerName(name string) error {
 	return nil
 }
 
-// CheckForkDestination validates that a fork of repo may be created with the
-// optional name and organization before an approval request is created. The
-// source must always be allowed. When allowed_repos is configured, the
-// destination must also be on the allowlist; because the authenticated user is
-// not known before the API call, organization is required in that case.
-func CheckForkDestination(p Provider, repo, name, organization string) error {
+// ForkDestination is the resolved destination of a fork for allowlist checks
+// and approval display. Organization is empty when the provider has no
+// allowed_repos restriction and organization was omitted, because the
+// authenticated user is not queried in that case.
+type ForkDestination struct {
+	Organization string
+	Name         string
+	FullName     string
+}
+
+// ResolveForkDestination resolves and validates the fork destination before
+// an approval request is created. The source must always be allowed. When
+// allowed_repos is configured, the destination must also be on the allowlist;
+// if organization is omitted, the authenticated user's login is fetched from
+// the provider API to build the destination full_name.
+func ResolveForkDestination(ctx context.Context, p Provider, repo, name, organization string) (ForkDestination, error) {
 	if err := p.CheckRepo(repo); err != nil {
-		return err
+		return ForkDestination{}, err
 	}
 	_, sourceName, _ := strings.Cut(repo, "/")
 	targetName := name
@@ -455,18 +466,42 @@ func CheckForkDestination(p Provider, repo, name, organization string) error {
 		targetName = sourceName
 	}
 	if err := ValidateRepoName(targetName); err != nil {
-		return err
+		return ForkDestination{}, err
 	}
-	if organization == "" {
-		if restricted, ok := p.(interface{ reposRestricted() bool }); ok && restricted.reposRestricted() {
-			return fmt.Errorf("%w: organization is required when allowed_repos is configured so the fork destination can be checked", ErrNotAllowed)
+	if organization != "" {
+		if err := ValidateOwnerName(organization); err != nil {
+			return ForkDestination{}, err
 		}
-		return nil
+		dest := ForkDestination{
+			Organization: organization,
+			Name:         targetName,
+			FullName:     organization + "/" + targetName,
+		}
+		if err := p.CheckRepo(dest.FullName); err != nil {
+			return ForkDestination{}, err
+		}
+		return dest, nil
 	}
-	if err := ValidateOwnerName(organization); err != nil {
-		return err
+	if restricted, ok := p.(interface{ reposRestricted() bool }); ok && restricted.reposRestricted() {
+		login, err := p.GetAuthenticatedUser(ctx)
+		if err != nil {
+			return ForkDestination{}, fmt.Errorf("resolve authenticated user for fork destination: %w", err)
+		}
+		login = strings.TrimSpace(login)
+		if err := ValidateOwnerName(login); err != nil {
+			return ForkDestination{}, fmt.Errorf("invalid authenticated user login for fork destination: %w", err)
+		}
+		dest := ForkDestination{
+			Organization: login,
+			Name:         targetName,
+			FullName:     login + "/" + targetName,
+		}
+		if err := p.CheckRepo(dest.FullName); err != nil {
+			return ForkDestination{}, err
+		}
+		return dest, nil
 	}
-	return p.CheckRepo(organization + "/" + targetName)
+	return ForkDestination{Name: targetName}, nil
 }
 
 func validateSegment(s string) error {

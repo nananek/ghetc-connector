@@ -181,6 +181,19 @@ func (c *apiClient) repoAllowed(repo string) bool {
 
 func (c *apiClient) reposRestricted() bool { return len(c.allowedRepos) > 0 }
 
+// GetAuthenticatedUser returns the login of the token's user from GET /user.
+func (c *apiClient) GetAuthenticatedUser(ctx context.Context) (string, error) {
+	var raw ghUser
+	if err := c.doJSON(ctx, http.MethodGet, "/user", nil, nil, &raw); err != nil {
+		return "", err
+	}
+	login := strings.TrimSpace(raw.Login)
+	if login == "" {
+		return "", fmt.Errorf("%s GET /user: response did not include login", c.name)
+	}
+	return login, nil
+}
+
 func (c *apiClient) repoPath(repo string, suffix ...string) (string, error) {
 	if err := c.CheckRepo(repo); err != nil {
 		return "", err

@@ -417,22 +417,18 @@ func (s *Service) forkRepository(ctx context.Context, in ForkRepositoryInput) (F
 	if err != nil {
 		return ForkRepositoryOutput{}, err
 	}
-	if err := forge.CheckForkDestination(p, in.Repo, name, organization); err != nil {
+	destination, err := forge.ResolveForkDestination(ctx, p, in.Repo, name, organization)
+	if err != nil {
 		return ForkRepositoryOutput{}, err
 	}
-	_, sourceName, _ := strings.Cut(in.Repo, "/")
-	targetOrganization := organization
+	targetOrganization := destination.Organization
 	if targetOrganization == "" {
 		targetOrganization = "認証ユーザー"
-	}
-	targetName := name
-	if targetName == "" {
-		targetName = sourceName
 	}
 	fields := []approval.Field{
 		{Name: "フォーク元リポジトリ", Value: in.Repo},
 		{Name: "フォーク先 organization", Value: targetOrganization},
-		{Name: "フォーク先 name", Value: targetName},
+		{Name: "フォーク先 name", Value: destination.Name},
 	}
 	return runApproved(ctx, s, mutationSpec{
 		action: "repository.fork", actionLabel: "リポジトリをフォーク", provider: in.Provider, repository: in.Repo, fields: fields,

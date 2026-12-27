@@ -23,13 +23,20 @@ import (
 
 func TestForkRepositoryValidationBeforeApproval(t *testing.T) {
 	var httpCalls atomic.Int32
+	var userCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/user" {
+			userCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"login":"me"}`))
+			return
+		}
 		httpCalls.Add(1)
 		http.Error(w, `{"message":"unexpected"}`, http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 	provider, err := forge.NewGitHub(forge.ClientConfig{
-		Name: "github", BaseURL: srv.URL, Token: "tok", AllowedRepos: []string{"o/r", "dest/r", "dest/new"},
+		Name: "github", BaseURL: srv.URL, Token: "tok", AllowedRepos: []string{"o/r", "dest/r", "dest/new", "me/new"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -58,8 +65,8 @@ func TestForkRepositoryValidationBeforeApproval(t *testing.T) {
 		{"invalid name", ForkRepositoryInput{Provider: "github", Repo: "o/r", Name: "bad name", Organization: "dest"}, "name is invalid", nil},
 		{"invalid name traversal", ForkRepositoryInput{Provider: "github", Repo: "o/r", Name: "..", Organization: "dest"}, "name is invalid", nil},
 		{"invalid organization", ForkRepositoryInput{Provider: "github", Repo: "o/r", Name: "new", Organization: "bad org"}, "organization is invalid", nil},
-		{"missing organization with allowed_repos", ForkRepositoryInput{Provider: "github", Repo: "o/r", Name: "new"}, "", forge.ErrNotAllowed},
 		{"disallowed destination", ForkRepositoryInput{Provider: "github", Repo: "o/r", Name: "other", Organization: "dest"}, "", forge.ErrNotAllowed},
+		{"disallowed personal destination", ForkRepositoryInput{Provider: "github", Repo: "o/r", Name: "other"}, "", forge.ErrNotAllowed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,7 +88,148 @@ func TestForkRepositoryValidationBeforeApproval(t *testing.T) {
 		t.Fatalf("invalid fork created approval request (dialogs=%d pending=%d)", dialogs.Load(), queue.PendingCount())
 	}
 	if httpCalls.Load() != 0 {
-		t.Fatalf("invalid fork reached forge HTTP %d times", httpCalls.Load())
+		t.Fatalf("invalid fork reached unexpected forge HTTP %d times", httpCalls.Load())
+	}
+	if userCalls.Load() != 1 {
+		t.Fatalf("GET /user calls = %d, want 1", userCalls.Load())
+	}
+}
+
+func TestForkRepositoryRejectedWhenAuthenticatedUserLookupFails(t *testing.T) {
+	var forkPosts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/user" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"forbidden token scope"}`))
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/forks" {
+			forkPosts.Add(1)
+		}
+		http.Error(w, `{"message":"unexpected"}`, http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	provider, err := forge.NewGitHub(forge.ClientConfig{
+		Name: "github", BaseURL: srv.URL, Token: "secret-token", AllowedRepos: []string{"o/r", "me/new"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := forge.NewRegistry([]forge.Provider{provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialogs atomic.Int32
+	queue := approval.New(approval.Options{
+		ApprovalTimeout: time.Minute,
+		OnNewPending:    func(approval.Entry) { dialogs.Add(1) },
+	})
+	defer queue.Shutdown()
+	svc := New(registry, queue, nil, true, log.New(io.Discard, "", 0))
+	_, err = svc.forkRepository(context.Background(), ForkRepositoryInput{
+		Provider: "github", Repo: "o/r", Name: "new",
+	})
+	if err == nil || !strings.Contains(err.Error(), "resolve authenticated user") || !strings.Contains(err.Error(), "forbidden token scope") {
+		t.Fatalf("error = %v", err)
+	}
+	var apiErr *forge.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden || apiErr.Path != "/user" {
+		t.Fatalf("error = %#v / %v, want wrapped APIError for GET /user", apiErr, err)
+	}
+	if strings.Contains(err.Error(), "secret-token") {
+		t.Fatalf("error leaked token: %v", err)
+	}
+	if dialogs.Load() != 0 || queue.PendingCount() != 0 {
+		t.Fatalf("lookup failure created approval request (dialogs=%d pending=%d)", dialogs.Load(), queue.PendingCount())
+	}
+	if forkPosts.Load() != 0 {
+		t.Fatalf("lookup failure called fork API %d times", forkPosts.Load())
+	}
+}
+
+func TestForkRepositoryPersonalWithAllowedRepos(t *testing.T) {
+	var mu sync.Mutex
+	var body map[string]any
+	var userCalls, forkCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /user":
+			mu.Lock()
+			userCalls++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"login":"me"}`))
+		case "POST /repos/o/r/forks":
+			var captured map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+				t.Errorf("decode fork body: %v", err)
+			}
+			mu.Lock()
+			forkCalls++
+			body = captured
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 6, "full_name": "me/new", "name": "new", "owner": map[string]any{"login": "me"},
+				"fork": true, "default_branch": "main", "html_url": "https://forge/me/new",
+			})
+		default:
+			t.Errorf("unexpected forge request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	provider, err := forge.NewGitHub(forge.ClientConfig{
+		Name: "github", BaseURL: srv.URL, Token: "tok", AllowedRepos: []string{"o/r", "me/new"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := forge.NewRegistry([]forge.Provider{provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen approval.Request
+	var queue *approval.Queue
+	queue = approval.New(approval.Options{
+		ApprovalTimeout: time.Minute,
+		OnNewPending: func(e approval.Entry) {
+			seen = e.Request
+			if err := queue.Decide(e.ID, approval.DecisionApprove, "", "tester"); err != nil {
+				t.Errorf("auto approve: %v", err)
+			}
+		},
+	})
+	defer queue.Shutdown()
+	svc := New(registry, queue, nil, true, log.New(io.Discard, "", 0))
+	out, err := svc.forkRepository(context.Background(), ForkRepositoryInput{
+		Provider: "github", Repo: "o/r", Name: "new",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Repository.FullName != "me/new" || out.Repository.Provider != "github" {
+		t.Fatalf("fork result = %+v", out.Repository)
+	}
+	mu.Lock()
+	captured := body
+	gotUserCalls := userCalls
+	gotForkCalls := forkCalls
+	mu.Unlock()
+	if gotUserCalls != 1 || gotForkCalls != 1 {
+		t.Fatalf("GET /user calls = %d, fork calls = %d, want 1 and 1", gotUserCalls, gotForkCalls)
+	}
+	if len(captured) != 1 || captured["name"] != "new" {
+		t.Fatalf("personal fork body = %#v, want only name", captured)
+	}
+	fieldValues := map[string]string{}
+	for _, f := range seen.Fields {
+		fieldValues[f.Name] = f.Value
+	}
+	if fieldValues["フォーク先 organization"] != "me" || fieldValues["フォーク先 name"] != "new" {
+		t.Fatalf("approval fields = %+v", seen.Fields)
 	}
 }
 

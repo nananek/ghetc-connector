@@ -186,37 +186,222 @@ func TestForkRepositoryRejectsDisallowedSourceBeforeHTTP(t *testing.T) {
 	}
 }
 
-func TestCheckForkDestination(t *testing.T) {
-	restricted, err := NewGitHub(ClientConfig{Name: "github", BaseURL: "https://api.github.com", Token: "tok", AllowedRepos: []string{"o/r", "dest/r", "dest/new"}})
+func requestCount(cs *captureServer) int {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return len(cs.requests)
+}
+
+func TestGetAuthenticatedUser(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		provider string
+	}{
+		{"github", "github"},
+		{"gitea", "gitea"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, raw []byte) {
+				if r.Method != http.MethodGet || r.URL.Path != "/user" {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
+				}
+				if tc.provider == "github" {
+					if got := r.Header.Get("Authorization"); got != "Bearer tok" {
+						t.Errorf("Authorization = %q", got)
+					}
+					if got := r.Header.Get("X-GitHub-Api-Version"); got != "2022-11-28" {
+						t.Errorf("X-GitHub-Api-Version = %q", got)
+					}
+				} else if got := r.Header.Get("Authorization"); got != "token tok" {
+					t.Errorf("Authorization = %q", got)
+				}
+				if got := r.Header.Get("User-Agent"); got != userAgent {
+					t.Errorf("User-Agent = %q", got)
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"login": "octocat"})
+			})
+			var p Provider
+			var err error
+			if tc.provider == "github" {
+				p, err = NewGitHub(ClientConfig{Name: "github", BaseURL: srv.URL, Token: "tok"})
+			} else {
+				p, err = NewGitea(ClientConfig{Name: "gitea", BaseURL: srv.URL, Token: "tok"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			login, err := p.GetAuthenticatedUser(context.Background())
+			if err != nil || login != "octocat" {
+				t.Fatalf("GetAuthenticatedUser = %q, %v", login, err)
+			}
+		})
+	}
+
+	t.Run("missing login", func(t *testing.T) {
+		srv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, raw []byte) {
+			writeJSON(w, http.StatusOK, map[string]any{"id": 1})
+		})
+		p, err := NewGitHub(ClientConfig{Name: "github", BaseURL: srv.URL, Token: "tok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.GetAuthenticatedUser(context.Background()); err == nil || !strings.Contains(err.Error(), "did not include login") {
+			t.Fatalf("error = %v, want missing login error", err)
+		}
+	})
+
+	t.Run("error preserves APIError", func(t *testing.T) {
+		srv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, raw []byte) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"bad credentials"}`))
+		})
+		p, err := NewGitHub(ClientConfig{Name: "github", BaseURL: srv.URL, Token: "secret-token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.GetAuthenticatedUser(context.Background())
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnauthorized || apiErr.Path != "/user" {
+			t.Fatalf("error = %#v / %v, want APIError for GET /user", apiErr, err)
+		}
+		if strings.Contains(err.Error(), "secret-token") {
+			t.Fatalf("error leaked token: %v", err)
+		}
+	})
+}
+
+func TestResolveForkDestination(t *testing.T) {
+	noHTTP := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, raw []byte) {
+		t.Errorf("unexpected HTTP request %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected", http.StatusInternalServerError)
+	})
+	restrictedNoHTTP, err := NewGitHub(ClientConfig{Name: "github", BaseURL: noHTTP.URL, Token: "tok", AllowedRepos: []string{"o/r", "dest/r", "dest/new"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	unrestricted, err := NewGitHub(ClientConfig{Name: "github", BaseURL: "https://api.github.com", Token: "tok"})
+	unrestricted, err := NewGitHub(ClientConfig{Name: "github", BaseURL: noHTTP.URL, Token: "tok"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckForkDestination(restricted, "o/r", "", "dest"); err != nil {
-		t.Fatalf("allowed destination rejected: %v", err)
-	}
-	if err := CheckForkDestination(restricted, "o/r", "new", "dest"); err != nil {
-		t.Fatalf("allowed destination returned unexpected error: %v", err)
-	}
-	if err := CheckForkDestination(restricted, "o/r", "other", "dest"); !errors.Is(err, ErrNotAllowed) {
-		t.Fatalf("disallowed destination error = %v, want ErrNotAllowed", err)
-	}
-	if err := CheckForkDestination(restricted, "o/r", "", ""); !errors.Is(err, ErrNotAllowed) {
-		t.Fatalf("missing organization error = %v, want ErrNotAllowed", err)
-	}
-	if err := CheckForkDestination(restricted, "other/r", "", "dest"); !errors.Is(err, ErrNotAllowed) {
-		t.Fatalf("disallowed source error = %v, want ErrNotAllowed", err)
-	}
-	if err := CheckForkDestination(unrestricted, "o/r", "", ""); err != nil {
-		t.Fatalf("unrestricted default destination rejected: %v", err)
-	}
-	if err := CheckForkDestination(unrestricted, "o/r", "bad name", ""); err == nil {
-		t.Fatal("invalid name accepted")
-	}
-	if err := CheckForkDestination(unrestricted, "o/r", "", "bad org"); err == nil {
-		t.Fatal("invalid organization accepted")
-	}
+
+	t.Run("explicit organization allowed without user lookup", func(t *testing.T) {
+		dest, err := ResolveForkDestination(context.Background(), restrictedNoHTTP, "o/r", "new", "dest")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dest != (ForkDestination{Organization: "dest", Name: "new", FullName: "dest/new"}) {
+			t.Fatalf("destination = %+v", dest)
+		}
+		if got := requestCount(noHTTP); got != 0 {
+			t.Fatalf("HTTP requests = %d, want 0", got)
+		}
+	})
+
+	t.Run("explicit organization disallowed", func(t *testing.T) {
+		p, err := NewGitHub(ClientConfig{Name: "github", BaseURL: noHTTP.URL, Token: "tok", AllowedRepos: []string{"o/r"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveForkDestination(context.Background(), p, "o/r", "other", "dest"); !errors.Is(err, ErrNotAllowed) {
+			t.Fatalf("error = %v, want ErrNotAllowed", err)
+		}
+	})
+
+	t.Run("omitted organization resolves authenticated user", func(t *testing.T) {
+		userSrv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, raw []byte) {
+			if r.Method != http.MethodGet || r.URL.Path != "/user" {
+				t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"login": "me"})
+		})
+		p, err := NewGitHub(ClientConfig{Name: "github", BaseURL: userSrv.URL, Token: "tok", AllowedRepos: []string{"o/r", "me/new", "me/r"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dest, err := ResolveForkDestination(context.Background(), p, "o/r", "new", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dest != (ForkDestination{Organization: "me", Name: "new", FullName: "me/new"}) {
+			t.Fatalf("destination = %+v", dest)
+		}
+		dest, err = ResolveForkDestination(context.Background(), p, "o/r", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dest != (ForkDestination{Organization: "me", Name: "r", FullName: "me/r"}) {
+			t.Fatalf("default name destination = %+v", dest)
+		}
+		if got := requestCount(userSrv); got != 2 {
+			t.Fatalf("GET /user calls = %d, want 2", got)
+		}
+	})
+
+	t.Run("omitted organization disallowed after lookup", func(t *testing.T) {
+		userSrv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, raw []byte) {
+			writeJSON(w, http.StatusOK, map[string]any{"login": "me"})
+		})
+		p, err := NewGitHub(ClientConfig{Name: "github", BaseURL: userSrv.URL, Token: "tok", AllowedRepos: []string{"o/r"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveForkDestination(context.Background(), p, "o/r", "new", ""); !errors.Is(err, ErrNotAllowed) {
+			t.Fatalf("error = %v, want ErrNotAllowed", err)
+		}
+		if got := requestCount(userSrv); got != 1 {
+			t.Fatalf("GET /user calls = %d, want 1", got)
+		}
+	})
+
+	t.Run("authenticated user lookup failure", func(t *testing.T) {
+		userSrv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, raw []byte) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"forbidden"}`))
+		})
+		p, err := NewGitHub(ClientConfig{Name: "github", BaseURL: userSrv.URL, Token: "secret-token", AllowedRepos: []string{"o/r"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ResolveForkDestination(context.Background(), p, "o/r", "new", "")
+		if err == nil || !strings.Contains(err.Error(), "resolve authenticated user") || !strings.Contains(err.Error(), "forbidden") {
+			t.Fatalf("error = %v", err)
+		}
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden || apiErr.Path != "/user" {
+			t.Fatalf("error = %#v / %v, want wrapped APIError for GET /user", apiErr, err)
+		}
+		if strings.Contains(err.Error(), "secret-token") {
+			t.Fatalf("error leaked token: %v", err)
+		}
+	})
+
+	t.Run("unrestricted destination skips user lookup", func(t *testing.T) {
+		dest, err := ResolveForkDestination(context.Background(), unrestricted, "o/r", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dest != (ForkDestination{Name: "r"}) {
+			t.Fatalf("destination = %+v", dest)
+		}
+		if got := requestCount(noHTTP); got != 0 {
+			t.Fatalf("HTTP requests = %d, want 0", got)
+		}
+	})
+
+	t.Run("invalid inputs and disallowed source", func(t *testing.T) {
+		if _, err := ResolveForkDestination(context.Background(), unrestricted, "o/r", "bad name", ""); err == nil {
+			t.Fatal("invalid name accepted")
+		}
+		if _, err := ResolveForkDestination(context.Background(), unrestricted, "o/r", "", "bad org"); err == nil {
+			t.Fatal("invalid organization accepted")
+		}
+		if _, err := ResolveForkDestination(context.Background(), restrictedNoHTTP, "other/r", "", "dest"); !errors.Is(err, ErrNotAllowed) {
+			t.Fatalf("disallowed source error = %v, want ErrNotAllowed", err)
+		}
+		if got := requestCount(noHTTP); got != 0 {
+			t.Fatalf("HTTP requests = %d, want 0", got)
+		}
+	})
 }

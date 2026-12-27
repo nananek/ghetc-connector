@@ -27,7 +27,7 @@ type ForkRepositoryInput struct {
 	Provider     string `json:"provider" jsonschema:"configured provider name"`
 	Repo         string `json:"repo" jsonschema:"source repository in owner/name form"`
 	Name         string `json:"name,omitempty" jsonschema:"new repository name; omit to use the source repository name"`
-	Organization string `json:"organization,omitempty" jsonschema:"destination organization or user name; omit to fork under the authenticated user (required when allowed_repos is configured)"`
+	Organization string `json:"organization,omitempty" jsonschema:"destination organization or user name; omit to fork under the authenticated user"`
 }
 
 type IssueNumberInput struct {
