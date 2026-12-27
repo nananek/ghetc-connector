@@ -43,9 +43,9 @@ func TestGetGitRemoteURLUsesPublicURL(t *testing.T) {
 	}{
 		{
 			name:      "https public url ignores localhost host",
-			publicURL: "https://ghetc.tail2c8c7.ts.net",
+			publicURL: "https://ghetc.example.com",
 			headers:   http.Header{"Host": {"localhost"}, "X-Ghetc-Request-Proto": {"http"}},
-			want:      "https://ghetc.tail2c8c7.ts.net/git/github/o/r.git",
+			want:      "https://ghetc.example.com/git/github/o/r.git",
 		},
 		{
 			name:      "http public url with trailing slash",

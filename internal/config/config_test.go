@@ -82,8 +82,8 @@ func TestParsePublicURL(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"https without trailing slash", "https://ghetc.tail2c8c7.ts.net", "https://ghetc.tail2c8c7.ts.net"},
-		{"https trailing slash normalized", "https://ghetc.tail2c8c7.ts.net/", "https://ghetc.tail2c8c7.ts.net"},
+		{"https without trailing slash", "https://ghetc.example.com", "https://ghetc.example.com"},
+		{"https trailing slash normalized", "https://ghetc.example.com/", "https://ghetc.example.com"},
 		{"http allowed", "http://ghetc.example.test", "http://ghetc.example.test"},
 		{"path preserved and trailing slash normalized", "https://ghetc.example.test/ghetc/", "https://ghetc.example.test/ghetc"},
 		{"trimmed whitespace", "  https://ghetc.example.test/  ", "https://ghetc.example.test"},

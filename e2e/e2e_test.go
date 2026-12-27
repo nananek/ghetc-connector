@@ -544,7 +544,7 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 
 func TestEndToEndPublicURLGitRemote(t *testing.T) {
 	forge, _ := newFakeForge(t)
-	target := startTarget(t, forge.URL, "https://ghetc.tail2c8c7.ts.net/")
+	target := startTarget(t, forge.URL, "https://ghetc.example.com/")
 	web := loginWeb(t, target)
 	token := issueMCPToken(t, web, target.baseURL, "public-url-client")
 	session, ctx := connectMCP(t, target, token, "localhost")
@@ -558,7 +558,7 @@ func TestEndToEndPublicURLGitRemote(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("get_git_remote_url = %s", callToolText(t, res))
 	}
-	wantRemoteURL := "https://ghetc.tail2c8c7.ts.net/git/github/o/r.git"
+	wantRemoteURL := "https://ghetc.example.com/git/github/o/r.git"
 	if text := callToolText(t, res); !strings.Contains(text, wantRemoteURL) {
 		t.Fatalf("get_git_remote_url = %s, want %s", text, wantRemoteURL)
 	}

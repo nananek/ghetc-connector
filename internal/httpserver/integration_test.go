@@ -412,7 +412,7 @@ func TestMCPHTTPGetGitRemoteURLUsesPublicURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := mcpserver.New(registry, nil, nil, false, log.New(io.Discard, "", 0), mcpserver.WithPublicURL("https://ghetc.tail2c8c7.ts.net/"))
+	svc := mcpserver.New(registry, nil, nil, false, log.New(io.Discard, "", 0), mcpserver.WithPublicURL("https://ghetc.example.com/"))
 	server := svc.NewServer("test")
 	tokenStore, err := mcptoken.Open(filepath.Join(t.TempDir(), "mcp_tokens.json"))
 	if err != nil {
@@ -443,7 +443,7 @@ func TestMCPHTTPGetGitRemoteURLUsesPublicURL(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("get_git_remote_url error: %s", toolText(t, res))
 	}
-	want := "https://ghetc.tail2c8c7.ts.net/git/github/o/r.git"
+	want := "https://ghetc.example.com/git/github/o/r.git"
 	if text := toolText(t, res); !strings.Contains(text, want) {
 		t.Fatalf("get_git_remote_url result = %s, want %s", text, want)
 	}

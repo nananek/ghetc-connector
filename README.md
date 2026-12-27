@@ -105,7 +105,7 @@ printf '%s\n' "$PASSWORD" | docker compose run --rm --no-deps -T ghetc-connector
 | 項目 | 既定値 | 説明 |
 | --- | --- | --- |
 | `listen_addr` | `:8080` | HTTP の待ち受けアドレス(`host:port` または `:port`) |
-| `public_url` | 空 | 任意。`get_git_remote_url` が返す Git URL のベース URL(例: `https://ghetc.tail2c8c7.ts.net`)。設定時は `<public_url>/git/<provider>/<owner>/<repo>.git` を返し、未設定時はリクエストの Host / プロトコルから組み立てます。`http` または `https` の絶対 URL で、userinfo・query・fragment を含まない形式に限ります。末尾のスラッシュは正規化されます |
+| `public_url` | 空 | 任意。`get_git_remote_url` が返す Git URL のベース URL(例: `https://ghetc.example.com`)。設定時は `<public_url>/git/<provider>/<owner>/<repo>.git` を返し、未設定時はリクエストの Host / プロトコルから組み立てます。`http` または `https` の絶対 URL で、userinfo・query・fragment を含まない形式に限ります。末尾のスラッシュは正規化されます |
 | `state_dir` | `/var/lib/ghetc-connector` | 監査ログとトークン保管ファイルを置くディレクトリの絶対パス |
 | `approval_timeout_sec` | `600` | 承認の期限(秒)。60〜3600 |
 | `max_pending` | `32` | 同時に承認待ちにできる依頼の上限。1〜256 |
@@ -269,7 +269,7 @@ git -c http.extraHeader="Authorization: Bearer <MCP トークン>" \
 git clone https://git:<MCP トークン>@<ghetc-host>/git/github/<owner>/<repo>.git
 ```
 
-push は `git push` を実行すると承認待ちになり、Discord または Web の承認コンソールで承認されると上流へ転送されます。`get_git_remote_url` ツールで同じプロキシ URL を取得できます。`config.yml` に `public_url`(例: `https://ghetc.tail2c8c7.ts.net`)を設定すると、MCP クライアントが `Host: localhost` を送る場合でも `public_url` ベースの URL を返します。未設定の場合はリクエストの Host / プロトコルから組み立てます。トークンを URL に含めると `.git/config` に残るため、必要に応じて credential helper や `http.extraHeader` を使ってください。
+push は `git push` を実行すると承認待ちになり、Discord または Web の承認コンソールで承認されると上流へ転送されます。`get_git_remote_url` ツールで同じプロキシ URL を取得できます。`config.yml` に `public_url`(例: `https://ghetc.example.com`)を設定すると、MCP クライアントが `Host: localhost` を送る場合でも `public_url` ベースの URL を返します。未設定の場合はリクエストの Host / プロトコルから組み立てます。トークンを URL に含めると `.git/config` に残るため、必要に応じて credential helper や `http.extraHeader` を使ってください。
 
 ### 承認の流れ
 
