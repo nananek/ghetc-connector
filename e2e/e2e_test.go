@@ -416,8 +416,8 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 24 {
-		t.Fatalf("tool count = %d, want 24", len(tools.Tools))
+	if len(tools.Tools) != 25 {
+		t.Fatalf("tool count = %d, want 25", len(tools.Tools))
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -428,6 +428,20 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 	}
 	if res.IsError || !strings.Contains(callToolText(t, res), "existing issue") {
 		t.Fatalf("list_issues = %+v / %s", res, callToolText(t, res))
+	}
+
+	res, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_git_remote_url", Arguments: map[string]any{"provider": "github", "repo": "o/r"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("get_git_remote_url = %s", callToolText(t, res))
+	}
+	wantRemoteURL := target.baseURL + "/git/github/o/r.git"
+	if text := callToolText(t, res); !strings.Contains(text, wantRemoteURL) {
+		t.Fatalf("get_git_remote_url = %s, want %s", text, wantRemoteURL)
 	}
 
 	approvedCh := startToolCall(ctx, session, "create_issue", map[string]any{

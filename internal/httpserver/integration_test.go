@@ -242,12 +242,12 @@ func TestMCPHTTPApprovalIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 24 {
+	if len(toolsRes.Tools) != 25 {
 		names := make([]string, 0, len(toolsRes.Tools))
 		for _, tool := range toolsRes.Tools {
 			names = append(names, tool.Name)
 		}
-		t.Fatalf("tool count = %d, want 24: %v", len(toolsRes.Tools), names)
+		t.Fatalf("tool count = %d, want 25: %v", len(toolsRes.Tools), names)
 	}
 	readTools := 0
 	for _, tool := range toolsRes.Tools {
@@ -258,8 +258,8 @@ func TestMCPHTTPApprovalIntegration(t *testing.T) {
 			readTools++
 		}
 	}
-	if readTools != 15 {
-		t.Fatalf("read-only tools = %d, want 15", readTools)
+	if readTools != 16 {
+		t.Fatalf("read-only tools = %d, want 16", readTools)
 	}
 
 	// Read-only call: no approval request is created.
@@ -272,6 +272,17 @@ func TestMCPHTTPApprovalIntegration(t *testing.T) {
 	}
 	if text := toolText(t, res); !strings.Contains(text, "existing issue") {
 		t.Fatalf("list_issues result = %s", text)
+	}
+	res, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "get_git_remote_url", Arguments: map[string]any{"provider": "github", "repo": "o/r"}})
+	if err != nil {
+		t.Fatalf("get_git_remote_url: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("get_git_remote_url error: %s", toolText(t, res))
+	}
+	wantRemote := "https://" + strings.TrimPrefix(ts.URL, "http://") + "/git/github/o/r.git"
+	if text := toolText(t, res); !strings.Contains(text, wantRemote) {
+		t.Fatalf("get_git_remote_url result = %s, want %s", text, wantRemote)
 	}
 	if len(pendingCh) != 0 || queue.PendingCount() != 0 {
 		t.Fatal("read-only tool created an approval request")
@@ -419,8 +430,8 @@ func TestMCPToolsOmittedWhenApprovalDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 15 {
-		t.Fatalf("tool count without approval = %d, want 15", len(res.Tools))
+	if len(res.Tools) != 16 {
+		t.Fatalf("tool count without approval = %d, want 16", len(res.Tools))
 	}
 	for _, tool := range res.Tools {
 		switch tool.Name {

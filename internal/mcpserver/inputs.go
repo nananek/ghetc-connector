@@ -187,6 +187,10 @@ type RepositoryOutput struct {
 	Repository forge.Repository `json:"repository"`
 }
 
+type GitRemoteURLOutput struct {
+	URL string `json:"url"`
+}
+
 type ListIssuesOutput struct {
 	Issues []forge.Issue `json:"issues"`
 }
