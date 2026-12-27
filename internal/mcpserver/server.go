@@ -30,19 +30,35 @@ type Service struct {
 	audit           *audit.Logger
 	approvalEnabled bool
 	logger          *log.Logger
+	publicURL       string
 }
 
-func New(registry *forge.Registry, queue *approval.Queue, auditLog *audit.Logger, approvalEnabled bool, logger *log.Logger) *Service {
+type Option func(*Service)
+
+// WithPublicURL sets the externally reachable base URL used for git remote URLs.
+func WithPublicURL(rawURL string) Option {
+	return func(s *Service) {
+		s.publicURL = strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	}
+}
+
+func New(registry *forge.Registry, queue *approval.Queue, auditLog *audit.Logger, approvalEnabled bool, logger *log.Logger, opts ...Option) *Service {
 	if logger == nil {
 		logger = log.New(discardWriter{}, "", 0)
 	}
-	return &Service{
+	s := &Service{
 		registry:        registry,
 		queue:           queue,
 		audit:           auditLog,
 		approvalEnabled: approvalEnabled,
 		logger:          logger,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 type discardWriter struct{}

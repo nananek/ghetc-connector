@@ -27,6 +27,7 @@ import (
 
 type authTransport struct {
 	token string
+	host  string
 	base  http.RoundTripper
 }
 
@@ -34,6 +35,9 @@ func (a authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	clone := r.Clone(r.Context())
 	if a.token != "" {
 		clone.Header.Set("Authorization", "Bearer "+a.token)
+	}
+	if a.host != "" {
+		clone.Host = a.host
 	}
 	base := a.base
 	if base == nil {
@@ -396,6 +400,55 @@ func TestMCPHTTPApprovalIntegration(t *testing.T) {
 		if strings.Contains(auditText, secret) {
 			t.Errorf("audit log leaked secret %q", secret)
 		}
+	}
+}
+
+func TestMCPHTTPGetGitRemoteURLUsesPublicURL(t *testing.T) {
+	provider, err := forge.NewGitHub(forge.ClientConfig{Name: "github", BaseURL: "https://api.github.com", Token: "tok", AllowedRepos: []string{"o/r"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := forge.NewRegistry([]forge.Provider{provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := mcpserver.New(registry, nil, nil, false, log.New(io.Discard, "", 0), mcpserver.WithPublicURL("https://ghetc.example.com/"))
+	server := svc.NewServer("test")
+	tokenStore, err := mcptoken.Open(filepath.Join(t.TempDir(), "mcp_tokens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testBearer, _, err := tokenStore.Issue("integration test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpserver.New(server, tokenStore, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Second)
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	httpClient := &http.Client{Transport: authTransport{token: testBearer, host: "localhost"}}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_git_remote_url", Arguments: map[string]any{"provider": "github", "repo": "o/r"}})
+	if err != nil {
+		t.Fatalf("get_git_remote_url: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("get_git_remote_url error: %s", toolText(t, res))
+	}
+	want := "https://ghetc.example.com/git/github/o/r.git"
+	if text := toolText(t, res); !strings.Contains(text, want) {
+		t.Fatalf("get_git_remote_url result = %s, want %s", text, want)
+	}
+	if text := toolText(t, res); strings.Contains(text, "localhost") {
+		t.Fatalf("get_git_remote_url result leaked request host: %s", text)
 	}
 }
 

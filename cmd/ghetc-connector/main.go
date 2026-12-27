@@ -231,7 +231,7 @@ func runServe(args []string) error {
 		}
 	}()
 
-	svc := mcpserver.New(registry, queue, auditLog, true, logger)
+	svc := mcpserver.New(registry, queue, auditLog, true, logger, mcpserver.WithPublicURL(cfg.PublicURL))
 	mcpServer := svc.NewServer(version)
 	gitProxy := gitproxy.New(gitproxy.Config{
 		Registry: registry,

@@ -43,7 +43,7 @@ func (s *Service) registerReadTools(server *mcp.Server) {
 	addRead(server, "get_repository", "Get repository",
 		"Read-only; no approval required. Get metadata for one repository.", s.getRepository)
 	addRead(server, "get_git_remote_url", "Get git remote URL",
-		"Read-only; no approval required. Return the Git smart HTTP proxy URL for a repository, derived from the current request host. Authenticate with the MCP Bearer token or Basic auth using the MCP token as the password.", s.getGitRemoteURL)
+		"Read-only; no approval required. Return the Git smart HTTP proxy URL for a repository. Uses the configured public_url when set, otherwise derives the URL from the current request host. Authenticate with the MCP Bearer token or Basic auth using the MCP token as the password.", s.getGitRemoteURL)
 	addRead(server, "list_issues", "List issues",
 		"Read-only; no approval required. List issues in a repository, excluding pull requests. Filter by open/closed/all state and comma-separated label names.", s.listIssues)
 	addRead(server, "get_issue", "Get issue",
@@ -112,26 +112,30 @@ func (s *Service) getGitRemoteURL(ctx context.Context, in RepoInput) (GitRemoteU
 	if _, err := s.providerRepo(in.Provider, in.Repo); err != nil {
 		return GitRemoteURLOutput{}, err
 	}
-	headers := requestHeaders(ctx)
-	if headers == nil {
-		return GitRemoteURLOutput{}, fmt.Errorf("request host is unavailable")
-	}
-	host := strings.TrimSpace(headers.Get("X-Ghetc-Request-Host"))
-	if host == "" {
-		host = strings.TrimSpace(headers.Get("Host"))
-	}
-	if host == "" || strings.ContainsAny(host, "/\\@?# \t\r\n") {
-		return GitRemoteURLOutput{}, fmt.Errorf("request host is unavailable")
-	}
-	proto := strings.ToLower(strings.TrimSpace(headers.Get("X-Ghetc-Request-Proto")))
-	if proto != "http" && proto != "https" {
-		proto = "https"
-	}
-	if _, err := url.Parse(proto + "://" + host); err != nil {
-		return GitRemoteURLOutput{}, fmt.Errorf("invalid request host")
+	base := s.publicURL
+	if base == "" {
+		headers := requestHeaders(ctx)
+		if headers == nil {
+			return GitRemoteURLOutput{}, fmt.Errorf("request host is unavailable")
+		}
+		host := strings.TrimSpace(headers.Get("X-Ghetc-Request-Host"))
+		if host == "" {
+			host = strings.TrimSpace(headers.Get("Host"))
+		}
+		if host == "" || strings.ContainsAny(host, "/\\@?# \t\r\n") {
+			return GitRemoteURLOutput{}, fmt.Errorf("request host is unavailable")
+		}
+		proto := strings.ToLower(strings.TrimSpace(headers.Get("X-Ghetc-Request-Proto")))
+		if proto != "http" && proto != "https" {
+			proto = "https"
+		}
+		if _, err := url.Parse(proto + "://" + host); err != nil {
+			return GitRemoteURLOutput{}, fmt.Errorf("invalid request host")
+		}
+		base = proto + "://" + host
 	}
 	owner, name, _ := strings.Cut(in.Repo, "/")
-	remoteURL := proto + "://" + host + "/git/" + url.PathEscape(in.Provider) + "/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + ".git"
+	remoteURL := base + "/git/" + url.PathEscape(in.Provider) + "/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + ".git"
 	return GitRemoteURLOutput{URL: remoteURL}, nil
 }
 

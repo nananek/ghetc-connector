@@ -1,4 +1,6 @@
 listen_addr: ":8080"
+# 任意: MCP クライアントに返す Git リモート URL のベース URL(未設定時はリクエストの Host から組み立てる)
+public_url: "https://ghetc.example.com"
 state_dir: "/var/lib/ghetc-connector"
 approval_timeout_sec: 600
 max_pending: 32
