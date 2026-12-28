@@ -246,12 +246,12 @@ func TestMCPHTTPApprovalIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 25 {
+	if len(toolsRes.Tools) != 26 {
 		names := make([]string, 0, len(toolsRes.Tools))
 		for _, tool := range toolsRes.Tools {
 			names = append(names, tool.Name)
 		}
-		t.Fatalf("tool count = %d, want 25: %v", len(toolsRes.Tools), names)
+		t.Fatalf("tool count = %d, want 26: %v", len(toolsRes.Tools), names)
 	}
 	readTools := 0
 	for _, tool := range toolsRes.Tools {
@@ -488,7 +488,7 @@ func TestMCPToolsOmittedWhenApprovalDisabled(t *testing.T) {
 	}
 	for _, tool := range res.Tools {
 		switch tool.Name {
-		case "create_issue", "add_comment", "merge_pull_request":
+		case "create_issue", "add_comment", "merge_pull_request", "create_release":
 			t.Fatalf("mutation tool %s registered without approval", tool.Name)
 		}
 	}

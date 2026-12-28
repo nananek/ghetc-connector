@@ -144,6 +144,18 @@ type CreatePullRequestInput struct {
 	Draft    bool   `json:"draft,omitempty" jsonschema:"create as draft (GitHub only)"`
 }
 
+type CreateReleaseInput struct {
+	Provider             string `json:"provider" jsonschema:"configured provider name"`
+	Repo                 string `json:"repo" jsonschema:"repository in owner/name form"`
+	Tag                  string `json:"tag" jsonschema:"tag name to release; created from target_commitish or the default branch if it does not exist yet"`
+	TargetCommitish      string `json:"target_commitish,omitempty" jsonschema:"branch or commit SHA to create the tag from when the tag does not exist"`
+	Name                 string `json:"name,omitempty" jsonschema:"release title (defaults to the tag name)"`
+	Body                 string `json:"body,omitempty" jsonschema:"release notes in Markdown"`
+	Draft                bool   `json:"draft,omitempty" jsonschema:"create as a draft release"`
+	Prerelease           bool   `json:"prerelease,omitempty" jsonschema:"mark as a prerelease"`
+	GenerateReleaseNotes bool   `json:"generate_release_notes,omitempty" jsonschema:"generate release notes automatically (GitHub only)"`
+}
+
 type SubmitPullRequestReviewInput struct {
 	Provider string `json:"provider" jsonschema:"configured provider name"`
 	Repo     string `json:"repo" jsonschema:"repository in owner/name form"`
@@ -225,6 +237,10 @@ type ListReviewsOutput struct {
 
 type ReviewOutput struct {
 	Review forge.Review `json:"review"`
+}
+
+type ReleaseOutput struct {
+	Release forge.Release `json:"release"`
 }
 
 type ListBranchesOutput struct {

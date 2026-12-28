@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -62,6 +63,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func TestGitHubOperations(t *testing.T) {
 	var createBody map[string]any
+	var releaseBody map[string]any
 	srv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
 		if got := r.Header.Get("Authorization"); got != "Bearer tok" {
 			t.Errorf("Authorization = %q", got)
@@ -104,6 +106,16 @@ func TestGitHubOperations(t *testing.T) {
 				t.Errorf("merge_method = %v", payload["merge_method"])
 			}
 			writeJSON(w, 200, map[string]any{"merged": true, "sha": "abc", "message": "Pull Request successfully merged"})
+		case "POST /repos/o/r/releases":
+			if err := json.Unmarshal(body, &releaseBody); err != nil {
+				t.Errorf("decode release body: %v", err)
+			}
+			writeJSON(w, 201, map[string]any{
+				"id": 42, "tag_name": "v1.2.3", "target_commitish": "main", "name": "Release 1.2.3",
+				"body": "notes", "draft": true, "prerelease": true, "html_url": "https://github.com/o/r/releases/tag/v1.2.3",
+				"url": "https://api.github.com/repos/o/r/releases/42", "upload_url": "https://uploads.github.com/repos/o/r/releases/42/assets{?name,label}",
+				"created_at": "2026-01-02T03:04:05Z", "published_at": "2026-01-02T03:05:06Z",
+			})
 		case "POST /repos/o/r/actions/workflows/ci.yml/dispatches":
 			var payload map[string]any
 			_ = json.Unmarshal(body, &payload)
@@ -169,6 +181,23 @@ func TestGitHubOperations(t *testing.T) {
 	if err != nil || !merged.Merged || merged.SHA != "abc" {
 		t.Fatalf("merged = %+v, err = %v", merged, err)
 	}
+	release, err := p.CreateRelease(ctx, "o/r", ReleaseCreate{
+		TagName: "v1.2.3", TargetCommitish: "main", Name: "Release 1.2.3", Body: "notes",
+		Draft: true, Prerelease: true, GenerateReleaseNotes: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.ID != 42 || release.TagName != "v1.2.3" || release.Name != "Release 1.2.3" ||
+		!release.Draft || !release.Prerelease || release.HTMLURL != "https://github.com/o/r/releases/tag/v1.2.3" ||
+		release.CreatedAt != "2026-01-02T03:04:05Z" || release.PublishedAt != "2026-01-02T03:05:06Z" {
+		t.Fatalf("release = %+v", release)
+	}
+	if releaseBody["tag_name"] != "v1.2.3" || releaseBody["target_commitish"] != "main" ||
+		releaseBody["name"] != "Release 1.2.3" || releaseBody["body"] != "notes" ||
+		releaseBody["draft"] != true || releaseBody["prerelease"] != true || releaseBody["generate_release_notes"] != true {
+		t.Fatalf("release body = %v", releaseBody)
+	}
 	dispatch, err := p.TriggerWorkflow(ctx, "o/r", "ci.yml", "main", map[string]string{"env": "prod"})
 	if err != nil || !dispatch.Accepted {
 		t.Fatalf("dispatch = %+v, err = %v", dispatch, err)
@@ -178,6 +207,50 @@ func TestGitHubOperations(t *testing.T) {
 	}
 	if err := p.CancelWorkflowRun(ctx, "o/r", 7); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGitHubCreateReleaseErrors(t *testing.T) {
+	cases := []struct {
+		status  int
+		message string
+	}{
+		{401, "Bad credentials"},
+		{403, "Resource not accessible by integration"},
+		{404, "Not Found"},
+		{422, "Validation Failed"},
+	}
+	for _, tc := range cases {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			var calls int
+			srv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+				calls++
+				writeJSON(w, tc.status, map[string]any{"message": tc.message})
+			})
+			p, err := NewGitHub(ClientConfig{Name: "github", BaseURL: srv.URL, Token: "tok", AllowedRepos: []string{"o/r"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = p.CreateRelease(context.Background(), "o/r", ReleaseCreate{TagName: "v1.0.0"})
+			if err == nil {
+				t.Fatal("CreateRelease succeeded")
+			}
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != tc.status || apiErr.Message != tc.message ||
+				apiErr.Method != http.MethodPost || apiErr.Path != "/repos/o/r/releases" || apiErr.Provider != "github" {
+				t.Fatalf("error = %#v (%v)", err, err)
+			}
+			want := "github POST /repos/o/r/releases: HTTP " + strconv.Itoa(tc.status) + ": " + tc.message
+			if err.Error() != want {
+				t.Fatalf("error string = %q, want %q", err.Error(), want)
+			}
+			if tc.status == 404 && !errors.Is(err, ErrNotFound) {
+				t.Fatalf("404 error does not wrap ErrNotFound: %v", err)
+			}
+			if calls != 1 {
+				t.Fatalf("calls = %d, want 1 (no duplicate creation)", calls)
+			}
+		})
 	}
 }
 

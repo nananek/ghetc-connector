@@ -14,6 +14,7 @@ func TestGiteaOperations(t *testing.T) {
 	var createIssueBody map[string]any
 	var reviewBody map[string]any
 	var mergeBody map[string]any
+	var releaseBody map[string]any
 	srv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
 		if got := r.Header.Get("Authorization"); got != "token tok" {
 			t.Errorf("Authorization = %q", got)
@@ -39,6 +40,13 @@ func TestGiteaOperations(t *testing.T) {
 		case "POST /repos/o/r/pulls/3/merge":
 			_ = json.Unmarshal(body, &mergeBody)
 			w.WriteHeader(http.StatusOK)
+		case "POST /repos/o/r/releases":
+			_ = json.Unmarshal(body, &releaseBody)
+			writeJSON(w, 201, map[string]any{
+				"id": 8, "tag_name": "v2.0.0", "target_commitish": "release/2.0", "name": "Gitea release",
+				"body": "notes", "draft": true, "prerelease": true, "html_url": "https://gitea/o/r/releases/tag/v2.0.0",
+				"created_at": "2026-01-02T03:04:05Z", "published_at": "2026-01-02T03:05:06Z",
+			})
 		case "GET /repos/o/r/contents/README.md":
 			writeJSON(w, 200, map[string]any{"name": "README.md", "path": "README.md", "size": 2, "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("ok"))})
 		case "GET /repos/o/r/actions/runs":
@@ -91,6 +99,24 @@ func TestGiteaOperations(t *testing.T) {
 		t.Fatalf("merge = %+v, body = %v, err = %v", merged, mergeBody, err)
 	}
 
+	release, err := p.CreateRelease(ctx, "o/r", ReleaseCreate{
+		TagName: "v2.0.0", TargetCommitish: "release/2.0", Name: "Gitea release", Body: "notes",
+		Draft: true, Prerelease: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.ID != 8 || release.TagName != "v2.0.0" || release.TargetCommitish != "release/2.0" ||
+		release.Name != "Gitea release" || !release.Draft || !release.Prerelease ||
+		release.HTMLURL != "https://gitea/o/r/releases/tag/v2.0.0" {
+		t.Fatalf("release = %+v", release)
+	}
+	if releaseBody["tag_name"] != "v2.0.0" || releaseBody["target_commitish"] != "release/2.0" ||
+		releaseBody["name"] != "Gitea release" || releaseBody["body"] != "notes" ||
+		releaseBody["draft"] != true || releaseBody["prerelease"] != true {
+		t.Fatalf("release body = %v", releaseBody)
+	}
+
 	file, err := p.GetFile(ctx, "o/r", "README.md", "")
 	if err != nil || file.Content != "ok" {
 		t.Fatalf("file = %+v, err = %v", file, err)
@@ -111,6 +137,21 @@ func TestGiteaOperations(t *testing.T) {
 	dispatch, err := p.TriggerWorkflow(ctx, "o/r", "ci.yml", "main", nil)
 	if err != nil || dispatch.RunID != 99 || dispatch.HTMLURL == "" {
 		t.Fatalf("dispatch = %+v, err = %v", dispatch, err)
+	}
+}
+
+func TestGiteaReleaseRejectsGenerateReleaseNotes(t *testing.T) {
+	srv := newCaptureServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected", 500)
+	})
+	p, err := NewGitea(ClientConfig{Name: "gitea", BaseURL: srv.URL, Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.CreateRelease(context.Background(), "o/r", ReleaseCreate{TagName: "v1", GenerateReleaseNotes: true})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("error = %v, want ErrUnsupported", err)
 	}
 }
 

@@ -22,6 +22,8 @@ func (s *Service) registerMutationTools(server *mcp.Server) {
 		"Post a comment on an issue or pull request."+approvalNote, s.addComment)
 	addMutation(server, "create_pull_request", "Create pull request",
 		"Open a new pull request from head into base."+approvalNote, s.createPullRequest)
+	addMutation(server, "create_release", "Create release",
+		"Create a release for a tag. If the tag does not exist, the provider creates it from target_commitish (or the default branch when omitted); existing tags are not moved and an existing release is not overwritten."+approvalNote, s.createRelease)
 	addMutation(server, "submit_pull_request_review", "Submit pull request review",
 		"Submit a pull request review: approve, request_changes, or comment."+approvalNote, s.submitPullRequestReview)
 	addMutation(server, "merge_pull_request", "Merge pull request",
@@ -227,6 +229,81 @@ func (s *Service) createPullRequest(ctx context.Context, in CreatePullRequestInp
 		}
 		return PullRequestOutput{PullRequest: pr}, nil
 	})
+}
+
+func (s *Service) createRelease(ctx context.Context, in CreateReleaseInput) (ReleaseOutput, error) {
+	p, err := s.providerRepo(in.Provider, in.Repo)
+	if err != nil {
+		return ReleaseOutput{}, err
+	}
+	if in.GenerateReleaseNotes && p.Type() == "gitea" {
+		return ReleaseOutput{}, fmt.Errorf("%w: Gitea does not support generating release notes through the API", forge.ErrUnsupported)
+	}
+	tag, err := validateGitRef("tag", in.Tag, false)
+	if err != nil {
+		return ReleaseOutput{}, err
+	}
+	var target string
+	if strings.TrimSpace(in.TargetCommitish) != "" {
+		target, err = validateGitRef("target_commitish", in.TargetCommitish, false)
+		if err != nil {
+			return ReleaseOutput{}, err
+		}
+	}
+	var name string
+	if strings.TrimSpace(in.Name) != "" {
+		name, err = normalizeTitle("name", in.Name)
+		if err != nil {
+			return ReleaseOutput{}, err
+		}
+	}
+	body, err := normalizeMultiline("body", in.Body, false, approval.MaxFieldValueRunes)
+	if err != nil {
+		return ReleaseOutput{}, err
+	}
+	targetDisplay := "（既定ブランチ）"
+	if target != "" {
+		targetDisplay = target
+	}
+	nameDisplay := "（未指定: タグ名）"
+	if name != "" {
+		nameDisplay = name
+	}
+	fields := []approval.Field{
+		{Name: "タグ", Value: tag},
+		{Name: "作成先 (target_commitish)", Value: targetDisplay},
+		{Name: "リリース名", Value: nameDisplay},
+		{Name: "Draft", Value: yesNo(in.Draft)},
+		{Name: "Prerelease", Value: yesNo(in.Prerelease)},
+	}
+	if in.GenerateReleaseNotes {
+		fields = append(fields, approval.Field{Name: "リリースノート", Value: "自動生成"})
+	}
+	fields = append(fields, approval.Field{Name: "本文", Value: displayText(body)})
+	return runApproved(ctx, s, mutationSpec{
+		action: "release.create", actionLabel: "Release を作成", provider: in.Provider, repository: in.Repo, fields: fields,
+	}, func(ctx context.Context) (ReleaseOutput, error) {
+		release, err := p.CreateRelease(ctx, in.Repo, forge.ReleaseCreate{
+			TagName:              tag,
+			TargetCommitish:      target,
+			Name:                 name,
+			Body:                 body,
+			Draft:                in.Draft,
+			Prerelease:           in.Prerelease,
+			GenerateReleaseNotes: in.GenerateReleaseNotes,
+		})
+		if err != nil {
+			return ReleaseOutput{}, err
+		}
+		return ReleaseOutput{Release: release}, nil
+	})
+}
+
+func yesNo(v bool) string {
+	if v {
+		return "はい"
+	}
+	return "いいえ"
 }
 
 func (s *Service) submitPullRequestReview(ctx context.Context, in SubmitPullRequestReviewInput) (ReviewOutput, error) {

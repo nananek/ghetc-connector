@@ -506,6 +506,71 @@ func (g *GitHub) MergePullRequest(ctx context.Context, repo string, number int64
 	return raw, nil
 }
 
+type ghRelease struct {
+	ID              int64     `json:"id"`
+	TagName         string    `json:"tag_name"`
+	TargetCommitish string    `json:"target_commitish"`
+	Name            string    `json:"name"`
+	Body            string    `json:"body"`
+	Draft           bool      `json:"draft"`
+	Prerelease      bool      `json:"prerelease"`
+	HTMLURL         string    `json:"html_url"`
+	URL             string    `json:"url"`
+	UploadURL       string    `json:"upload_url"`
+	CreatedAt       time.Time `json:"created_at"`
+	PublishedAt     time.Time `json:"published_at"`
+}
+
+func mapGHRelease(provider, repo string, r ghRelease) Release {
+	return Release{
+		Provider:        provider,
+		Repo:            repo,
+		ID:              r.ID,
+		TagName:         r.TagName,
+		TargetCommitish: r.TargetCommitish,
+		Name:            r.Name,
+		Body:            r.Body,
+		Draft:           r.Draft,
+		Prerelease:      r.Prerelease,
+		HTMLURL:         r.HTMLURL,
+		URL:             r.URL,
+		UploadURL:       r.UploadURL,
+		CreatedAt:       formatTime(r.CreatedAt),
+		PublishedAt:     formatTime(r.PublishedAt),
+	}
+}
+
+func (g *GitHub) CreateRelease(ctx context.Context, repo string, in ReleaseCreate) (Release, error) {
+	path, err := g.repoPath(repo, "releases")
+	if err != nil {
+		return Release{}, err
+	}
+	body := map[string]any{"tag_name": in.TagName}
+	if in.TargetCommitish != "" {
+		body["target_commitish"] = in.TargetCommitish
+	}
+	if in.Name != "" {
+		body["name"] = in.Name
+	}
+	if in.Body != "" {
+		body["body"] = in.Body
+	}
+	if in.Draft {
+		body["draft"] = true
+	}
+	if in.Prerelease {
+		body["prerelease"] = true
+	}
+	if in.GenerateReleaseNotes {
+		body["generate_release_notes"] = true
+	}
+	var raw ghRelease
+	if err := g.doJSON(ctx, http.MethodPost, path, nil, body, &raw); err != nil {
+		return Release{}, err
+	}
+	return mapGHRelease(g.Name(), repo, raw), nil
+}
+
 func (g *GitHub) ListBranches(ctx context.Context, repo string, opts ListOptions) ([]Branch, error) {
 	path, err := g.repoPath(repo, "branches")
 	if err != nil {
