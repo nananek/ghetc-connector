@@ -234,6 +234,7 @@ Web コンソールで発行したトークンを使い、MCP クライアント
 | `update_issue` | Issue または Pull Request のタイトル・本文・状態・ラベル・担当者を更新します。指定した項目だけを送り、ラベルと担当者は空配列で消去できます |
 | `add_comment` | Issue または Pull Request にコメントを投稿します |
 | `create_pull_request` | Pull Request を作成します。Draft は GitHub でのみ使えます |
+| `create_release` | タグの Release を作成します。タグがまだ無い場合は `target_commitish`(省略時は既定ブランチ)から作成します。既存 Release の上書きやタグの付け替えは行いません。`generate_release_notes` は GitHub でのみ使えます |
 | `submit_pull_request_review` | Pull Request のレビューを `approve`・`request_changes`・`comment` で投稿します |
 | `merge_pull_request` | Pull Request を `merge`・`squash`・`rebase` でマージします |
 | `trigger_workflow` | `workflow_dispatch` でワークフローを実行します |

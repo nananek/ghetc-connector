@@ -43,6 +43,8 @@ type Provider interface {
 	SubmitPullRequestReview(ctx context.Context, repo string, number int64, in ReviewCreate) (Review, error)
 	MergePullRequest(ctx context.Context, repo string, number int64, in MergeInput) (MergeResult, error)
 
+	CreateRelease(ctx context.Context, repo string, in ReleaseCreate) (Release, error)
+
 	ListBranches(ctx context.Context, repo string, opts ListOptions) ([]Branch, error)
 	GetFile(ctx context.Context, repo, path, ref string) (FileContent, error)
 	ListCommits(ctx context.Context, repo string, opts CommitListOptions) ([]Commit, error)
@@ -214,6 +216,33 @@ type MergeResult struct {
 	Merged  bool   `json:"merged"`
 	Message string `json:"message,omitempty"`
 	SHA     string `json:"sha,omitempty"`
+}
+
+type ReleaseCreate struct {
+	TagName              string
+	TargetCommitish      string
+	Name                 string
+	Body                 string
+	Draft                bool
+	Prerelease           bool
+	GenerateReleaseNotes bool
+}
+
+type Release struct {
+	Provider        string `json:"provider"`
+	Repo            string `json:"repo"`
+	ID              int64  `json:"id"`
+	TagName         string `json:"tag_name"`
+	TargetCommitish string `json:"target_commitish,omitempty"`
+	Name            string `json:"name"`
+	Body            string `json:"body,omitempty"`
+	Draft           bool   `json:"draft"`
+	Prerelease      bool   `json:"prerelease"`
+	HTMLURL         string `json:"html_url"`
+	URL             string `json:"url,omitempty"`
+	UploadURL       string `json:"upload_url,omitempty"`
+	CreatedAt       string `json:"created_at,omitempty"`
+	PublishedAt     string `json:"published_at,omitempty"`
 }
 
 type Branch struct {

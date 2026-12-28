@@ -428,6 +428,37 @@ func (g *Gitea) MergePullRequest(ctx context.Context, repo string, number int64,
 	return result, nil
 }
 
+func (g *Gitea) CreateRelease(ctx context.Context, repo string, in ReleaseCreate) (Release, error) {
+	if in.GenerateReleaseNotes {
+		return Release{}, fmt.Errorf("%w: Gitea does not support generating release notes through the API", ErrUnsupported)
+	}
+	path, err := g.repoPath(repo, "releases")
+	if err != nil {
+		return Release{}, err
+	}
+	body := map[string]any{"tag_name": in.TagName}
+	if in.TargetCommitish != "" {
+		body["target_commitish"] = in.TargetCommitish
+	}
+	if in.Name != "" {
+		body["name"] = in.Name
+	}
+	if in.Body != "" {
+		body["body"] = in.Body
+	}
+	if in.Draft {
+		body["draft"] = true
+	}
+	if in.Prerelease {
+		body["prerelease"] = true
+	}
+	var raw ghRelease
+	if err := g.doJSON(ctx, http.MethodPost, path, nil, body, &raw); err != nil {
+		return Release{}, err
+	}
+	return mapGHRelease(g.Name(), repo, raw), nil
+}
+
 func (g *Gitea) ListBranches(ctx context.Context, repo string, opts ListOptions) ([]Branch, error) {
 	path, err := g.repoPath(repo, "branches")
 	if err != nil {

@@ -427,8 +427,8 @@ func TestEndToEndWebMCPApprovalFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 25 {
-		t.Fatalf("tool count = %d, want 25", len(tools.Tools))
+	if len(tools.Tools) != 26 {
+		t.Fatalf("tool count = %d, want 26", len(tools.Tools))
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
